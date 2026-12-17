@@ -1,0 +1,11 @@
+# Runs the fork deploy as root, outside the hardened web service.
+# install.sh replaces INSTALL_PATH.
+[Unit]
+Description=Deploy the Bambuddy fork
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=INSTALL_PATH/deploy/fork/update.sh --from-request
+TimeoutStartSec=1800

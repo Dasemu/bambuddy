@@ -1,0 +1,12 @@
+# Starts bambuddy-fork-deploy.service when the web endpoint
+# POST /api/v1/business/system/deploy writes a deploy request.
+# install.sh replaces DATA_DIR.
+[Unit]
+Description=Watch for Bambuddy fork deploy requests
+
+[Path]
+PathExists=DATA_DIR/fork-deploy/request.json
+Unit=bambuddy-fork-deploy.service
+
+[Install]
+WantedBy=multi-user.target

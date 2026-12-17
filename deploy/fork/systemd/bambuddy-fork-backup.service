@@ -1,0 +1,6 @@
+[Unit]
+Description=Daily backup of Bambuddy
+
+[Service]
+Type=oneshot
+ExecStart=INSTALL_PATH/deploy/fork/backup.sh daily
