@@ -457,7 +457,7 @@ async def delete_product(product_id: int, _user: AdminUser, db: Db):
     await db.delete(product)
 
 
-@router.put("/products/{product_id}/photo", response_model=schemas.ProductOut)
+@router.post("/products/{product_id}/photo", response_model=schemas.ProductOut)
 async def put_product_photo(product_id: int, _user: AdminUser, db: Db, file: Annotated[UploadFile, File()]):
     """Upload a photo. It is re-encoded as JPEG, at most 1600 px on its long edge."""
     from PIL import Image, ImageOps, UnidentifiedImageError

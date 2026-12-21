@@ -351,7 +351,7 @@ class TestProductsAndSplit:
         product = await _product(async_client)
         buf = io.BytesIO()
         Image.new("RGB", (3000, 1500), "red").save(buf, format="PNG")
-        resp = await async_client.put(
+        resp = await async_client.post(
             f"{API}/products/{product['id']}/photo", files={"file": ("p.png", buf.getvalue(), "image/png")}
         )
         assert resp.status_code == 200, resp.text
@@ -359,7 +359,7 @@ class TestProductsAndSplit:
         photo = await async_client.get(f"{API}/products/{product['id']}/photo")
         assert photo.headers["content-type"] == "image/jpeg"
         assert Image.open(io.BytesIO(photo.content)).size == (1600, 800)
-        bad = await async_client.put(
+        bad = await async_client.post(
             f"{API}/products/{product['id']}/photo", files={"file": ("x.png", b"not an image", "image/png")}
         )
         assert bad.status_code == 422

@@ -68,7 +68,7 @@ grams scaled to the grams really used; the total grams as one line.
 | `GET /prints`, `POST /prints`, `POST /prints/import` | List, manual entry, import |
 | `GET/PATCH/DELETE /prints/{id}`, `PUT /prints/{id}/allocations` | One print, plate split |
 | `GET/POST /products`, `GET/PATCH/DELETE /products/{id}` | Catalogue with cost and price |
-| `PUT/GET/DELETE /products/{id}/photo` | Product photo (JPEG, max 1600 px) |
+| `POST/GET/DELETE /products/{id}/photo` | Product photo (JPEG, max 1600 px) |
 | `POST /quote` | Estimate from slicer grams, time and quantity |
 | `GET/POST /system/deploy` | Fork deploy (see fork-install.md) |
 

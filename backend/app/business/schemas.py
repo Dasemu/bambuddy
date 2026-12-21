@@ -8,6 +8,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSeriali
 
 from backend.app.business.costing import RoundingRule
 from backend.app.business.money import quantize_cents, quantize_unit, to_decimal
+from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 
 
 def _parse(value):
@@ -53,7 +54,9 @@ class RatesOut(BaseModel):
     note: str | None
 
 
-class RatesUpdate(BaseModel):
+class RatesUpdate(IgnoresNullForRequiredColumns):
+    __orm_table__ = "biz_rate_set"
+
     filament_eur_per_kg: OptionalAmount = None
     energy_eur_per_kwh: OptionalAmount = None
     printer_power_kw: OptionalAmount = None
@@ -78,7 +81,9 @@ class SpoolPriceOut(BaseModel):
     source: str  # "roll_price", "upstream" or "default"
 
 
-class SpoolPriceIn(BaseModel):
+class SpoolPriceIn(IgnoresNullForRequiredColumns):
+    __orm_table__ = "biz_spool_price"
+
     roll_price: Amount = Field(ge=0)
     roll_grams: int | None = Field(default=None, gt=0, le=100_000)  # default: the spool's label weight
 
@@ -112,7 +117,9 @@ class ManualPrintIn(BaseModel):
     notes: str | None = None
 
 
-class PrintUpdate(BaseModel):
+class PrintUpdate(IgnoresNullForRequiredColumns):
+    __orm_table__ = "biz_print"
+
     notes: str | None = None
     name: str | None = Field(default=None, min_length=1, max_length=255)
 
@@ -191,8 +198,10 @@ class ProductIn(BaseModel):
     extras: list[ExtraIn] = Field(default_factory=list, max_length=20)
 
 
-class ProductUpdate(BaseModel):
+class ProductUpdate(IgnoresNullForRequiredColumns):
     """Only the fields sent change. Send null to clear an optional value."""
+
+    __orm_table__ = "biz_product"
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     sku: str | None = Field(default=None, max_length=64)
