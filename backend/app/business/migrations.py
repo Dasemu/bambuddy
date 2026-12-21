@@ -12,7 +12,7 @@ written to work on both SQLite and PostgreSQL.
 import logging
 from collections.abc import Awaitable, Callable
 
-from sqlalchemy import select
+from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from backend.app.business import models
@@ -36,8 +36,8 @@ async def run_migrations(conn: AsyncConnection) -> int:
     """Create missing fork tables and apply pending steps. Returns the version."""
     await conn.run_sync(lambda sync_conn: Base.metadata.create_all(sync_conn, tables=business_tables()))
 
-    table = models.BizSchemaVersion.__table__
-    row = (await conn.execute(select(table.c.id, table.c.version))).first()
+    model = models.BizSchemaVersion
+    row = (await conn.execute(select(model.id, model.version))).first()
     version = row.version if row else 0
     if version == 0:
         version = 1  # fresh install: create_all made the current schema
@@ -47,7 +47,7 @@ async def run_migrations(conn: AsyncConnection) -> int:
             await STEPS[number](conn)
             version = number
     if row is None:
-        await conn.execute(table.insert().values(version=version))
+        await conn.execute(insert(model).values(version=version))
     elif row.version != version:
-        await conn.execute(table.update().where(table.c.id == row.id).values(version=version))
+        await conn.execute(update(model).where(model.id == row.id).values(version=version))
     return version
