@@ -104,6 +104,7 @@ from backend.app.api.routes.maintenance import (
     maintenance_alert_values,
 )
 from backend.app.api.routes.support import init_debug_logging
+from backend.app.business import business_startup, install_business_module  # fork: business module
 from backend.app.core.config import APP_VERSION, settings as app_settings
 from backend.app.core.database import async_session, engine, init_db
 from backend.app.core.static_assets import AssetStaticFiles
@@ -13278,6 +13279,7 @@ async def lifespan(app: FastAPI):
     warn_if_running_on_uvloop()
 
     await init_db()
+    await business_startup()  # fork: business module
 
     # Browser download tokens expire after five minutes. Remove abandoned
     # prepared ZIPs at startup as well as before each new preparation so a
@@ -14481,6 +14483,9 @@ app.include_router(spoolbuddy.router, prefix=app_settings.api_prefix)
 # MCP endpoint (#3818). Answers 404 until the mcp_enabled setting is on. Added
 # here so it comes before the SPA catch-all route at the end of this module.
 install_mcp_endpoint(app)
+
+# Fork: business module routes and the upstream-updater guard (see docs/fork.md).
+install_business_module(app)
 
 
 # Serve static files (React build)
