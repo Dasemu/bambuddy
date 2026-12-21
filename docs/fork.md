@@ -19,7 +19,7 @@ that adds a business module (costs, products, prices, stock and sales for
 
 | Path | Contents |
 | --- | --- |
-| `backend/app/business/` | Business module backend: routes under `/api/v1/business`, updater guard, deploy requests |
+| `backend/app/business/` | Business module backend: costs, prices, products, prints; updater guard, deploy requests (see [fork-business.md](fork-business.md)) |
 | `backend/tests/business/` | Tests of the module |
 | `frontend/src/business/` | Business module frontend (from phase 2) |
 | `deploy/fork/` | Native install, deploy, backup and restore scripts, systemd units |

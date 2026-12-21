@@ -2,6 +2,22 @@
 
 Short notes on things that were not obvious. Newest first.
 
+## 2026-12-21: cost core
+
+- `PlainSerializer` also runs in `model_dump()` unless `when_used="json"`;
+  without it amounts turned into strings inside the backend.
+- Objects built in the request are not re-read from the database, so the
+  `Money` column's rounding does not apply to them: inputs are quantized to
+  4 decimals at the schema boundary instead.
+- A relationship added to a fresh row in an async session is not loaded:
+  reading `allocation.product` raised `MissingGreenlet`. Set the object, not
+  only its id.
+- Upstream's `test_sqlite_autoincrement` scans every model for integer
+  columns named `*archive_id`, `*printer_id` or `*_by_id` without a foreign
+  key. Fork tables name such references `upstream_*_ref` instead.
+- Randomised invariants use a seeded `random.Random`, since Hypothesis is
+  not among upstream's dev dependencies.
+
 ## 2026-12-17: fork setup
 
 - Upstream's updater does `git reset --hard <upstream tag>` on native installs.
