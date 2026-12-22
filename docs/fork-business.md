@@ -65,7 +65,7 @@ grams scaled to the grams really used; the total grams as one line.
 | --- | --- |
 | `GET /rates`, `PUT /rates`, `GET /rates/history` | Rates |
 | `GET /spool-prices`, `PUT/DELETE /spool-prices/{spool_id}` | Roll prices |
-| `GET /prints`, `POST /prints`, `POST /prints/import` | List, manual entry, import |
+| `GET /prints` (`status`, `unallocated`, `expense`, dates), `POST /prints`, `POST /prints/import` | List, manual entry, import |
 | `GET/PATCH/DELETE /prints/{id}`, `PUT /prints/{id}/allocations` | One print, plate split |
 | `GET/POST /products`, `GET/PATCH/DELETE /products/{id}` | Catalogue with cost and price |
 | `POST/GET/DELETE /products/{id}/photo` | Product photo (JPEG, max 1600 px) |
@@ -73,3 +73,19 @@ grams scaled to the grams really used; the total grams as one line.
 | `GET/POST /system/deploy` | Fork deploy (see fork-install.md) |
 
 Deleting a product with production history deactivates it instead.
+
+## Screens
+
+`/business` in the sidebar ("Negocio"), admin only, in Castilian Spanish with
+English as the fallback for every other language. Tabs:
+
+| Tab | Path | What it does |
+| --- | --- | --- |
+| Productos | `/business/products` | Catalogue with photo, cost per piece, price and margin; edit dialog with cost breakdown, extras and print history |
+| Impresiones | `/business/prints` | Import from Bambuddy, manual entry, filters (all, unassigned, failed and cancelled), plate split by product |
+| Calculadora | `/business/quote` | Quote from slicer grams, time, pieces per plate and quantity |
+| Rollos | `/business/rolls` | Price paid per roll and roll weight, giving the €/kg of each spool |
+| Tarifas | `/business/rates` | All rates; saving adds a version, with the earlier versions listed |
+
+Amounts are typed with a comma or a dot and sent to the API as decimal
+strings; the browser never does money arithmetic.

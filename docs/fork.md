@@ -21,7 +21,7 @@ that adds a business module (costs, products, prices, stock and sales for
 | --- | --- |
 | `backend/app/business/` | Business module backend: costs, prices, products, prints; updater guard, deploy requests (see [fork-business.md](fork-business.md)) |
 | `backend/tests/business/` | Tests of the module |
-| `frontend/src/business/` | Business module frontend (from phase 2) |
+| `frontend/src/business/` | Business module frontend: screens, API client, its own `business` i18n namespace (Spanish, English fallback), tests |
 | `deploy/fork/` | Native install, deploy, backup and restore scripts, systemd units |
 | `scripts/fork/` | Upstream sync and check scripts |
 | `docs/fork*.md`, `docs/LESSONS.md`, `docs/sync/` | Fork documentation and sync reports |
@@ -34,17 +34,24 @@ not listed here stops the weekly sync for a human to look at.
 <!-- touched-files:start -->
 - `backend/app/main.py`
 - `.env.example`
+- `frontend/src/App.tsx`
+- `frontend/src/components/Layout.tsx`
+- `frontend/scripts/check-i18n-parity.mjs`
+- `frontend/vitest.config.ts`
 <!-- touched-files:end -->
 
 | File | Change |
 | --- | --- |
 | `backend/app/main.py` | One import of `backend.app.business`, `await business_startup()` after `init_db()`, `install_business_module(app)` before the SPA catch-all. Each line is marked `fork:` |
 | `.env.example` | Fork section appended at the end |
+| `frontend/src/App.tsx` | One lazy page import and one `business/*` route, each marked `fork:` |
+| `frontend/src/components/Layout.tsx` | One import and `...businessNavItems` after the Stats entry, each marked `fork:` |
+| `frontend/scripts/check-i18n-parity.mjs` | Check 5 (keys used in code exist in `en.ts`) skips `src/business/`, whose keys live in its own namespace and are checked by `src/business/__tests__/i18n.test.ts` |
+| `frontend/vitest.config.ts` | One extra setup file, `src/business/testing/hideFromUpstreamTests.ts`, that leaves the business entry out of the sidebar in upstream's tests (they list the whole sidebar) |
 
-Planned for phase 2 (frontend): `frontend/src/App.tsx` (routes),
-`frontend/src/components/Layout.tsx` (nav entry), `frontend/src/i18n/index.ts`
-(register the `business` namespace), `frontend/scripts/check-i18n-parity.mjs`
-(skip that namespace). They will be added to the list when they are changed.
+The frontend's i18n namespace is registered from `frontend/src/business/`
+itself (`i18n/register.ts`), so `frontend/src/i18n/index.ts` and the upstream
+locale files are not touched.
 
 ## Upstream updater
 
