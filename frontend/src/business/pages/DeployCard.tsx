@@ -42,7 +42,10 @@ export function DeployCard() {
   return (
     <Card className="p-4 space-y-3 lg:col-span-2">
       <h3 className="font-semibold text-white">{t('deploy.title')}</h3>
-      <p className="text-sm text-bambu-gray">{t('deploy.help')}</p>
+      <p className="text-sm text-bambu-gray">{t(data?.platform === 'windows' ? 'deploy.helpWindows' : 'deploy.help')}</p>
+      {data?.installed?.tag && (
+        <p className="text-xs text-bambu-gray-light">{t('deploy.installed', { tag: data.installed.tag })}</p>
+      )}
       {data && !data.configured ? (
         <p className="text-sm text-yellow-400">{t('deploy.notConfigured')}</p>
       ) : (

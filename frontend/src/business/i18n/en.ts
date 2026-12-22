@@ -249,6 +249,8 @@ const en = {
   deploy: {
     title: 'Update the server',
     help: 'Installs the latest version of your fork (main branch): backup, update and restart. If anything fails it goes back to the previous version by itself. Takes a few minutes and restarts the app.',
+    helpWindows: 'Downloads and installs the latest published Windows release of your fork. It copies the database first. If the new version does not start, it goes back to the previous one and restores the copy by itself. Takes a few minutes and restarts the app.',
+    installed: 'Installed version: {{tag}}',
     notConfigured: 'This server does not have the fork’s update system installed (deploy/fork/install.sh).',
     button: 'Update now',
     confirm: 'Update the server to the latest version? Bambuddy will restart.',

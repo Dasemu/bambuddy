@@ -328,6 +328,10 @@ export const EXPORT_DATASETS: ExportDataset[] = ['monthly', 'prints', 'sales', '
 
 export interface DeployStatus {
   configured: boolean;
+  /** Where the server runs: Linux (systemd units) or the fork's Windows installer. */
+  platform?: 'linux' | 'windows';
+  /** Release stamped into a Windows installer build. */
+  installed?: { tag: string; commit?: string; built_at?: string } | null;
   pending: { ref: string; requested_by?: string; requested_at?: string } | null;
   status: {
     state: 'running' | 'success' | 'failed';

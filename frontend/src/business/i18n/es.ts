@@ -279,6 +279,8 @@ const es = {
   deploy: {
     title: 'Actualizar el servidor',
     help: 'Instala la última versión de tu fork (rama main): copia de seguridad, actualización y reinicio. Si algo falla, vuelve sola a la versión anterior. Tarda unos minutos y la aplicación se reinicia.',
+    helpWindows: 'Descarga e instala la última versión publicada de tu fork para Windows. Antes hace una copia de la base de datos. Si la nueva versión no arranca, vuelve sola a la anterior y recupera la copia. Tarda unos minutos y la aplicación se reinicia.',
+    installed: 'Versión instalada: {{tag}}',
     notConfigured: 'Este servidor no tiene instalado el sistema de actualización del fork (deploy/fork/install.sh).',
     button: 'Actualizar ahora',
     confirm: '¿Actualizar el servidor a la última versión? Bambuddy se reiniciará.',
