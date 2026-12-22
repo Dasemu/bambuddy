@@ -813,7 +813,8 @@ if (isMainModule) {
   const MAX_REPORT = 20;
   const { reports } = compareLocales(locales);
   const sources = collectSources(path.join(frontendDir, 'src'));
-  const missingCodeKeys = findMissingCodeKeys(sources, new Set(locales.en.keys()));
+  // fork: src/business uses its own namespace, checked by its own tests
+  const missingCodeKeys = findMissingCodeKeys(sources.filter((s) => !s.file.startsWith('src/business/')), new Set(locales.en.keys()));
   if (missingCodeKeys.length) {
     reports.push({ label: 'keys used in code but missing from en.ts', items: missingCodeKeys });
   }
