@@ -1,0 +1,160 @@
+# Fork-only: builds the Windows installer of this fork and publishes it as a
+# GitHub release, where the in-app update button (Negocio > Tarifas) finds it.
+#
+# Upstream's windows-installer.yml builds plain upstream and needs upstream's
+# SignPath account, so it is left alone and never triggered here: it runs on
+# v* tags, and fork releases are tagged fork-<APP_VERSION>-<n>, such as
+# fork-1.4.0-1. A tag with -test or -rc in it makes a prerelease, which the
+# update button ignores (it installs the latest full release).
+#
+# Two ways to release:
+#   - Actions > Fork Windows installer > Run workflow, with the new tag: the
+#     run tags the commit it built and publishes the release.
+#   - Push a fork-* tag, or publish a release with a new fork-* tag in the web
+#     UI: the installer is attached to it.
+# A manual run with no tag only uploads the installer as a build artifact.
+#
+# The installer is unsigned: Windows SmartScreen asks once (More info > Run
+# anyway). Same AppId as upstream's installer, so it upgrades an upstream
+# install in place and keeps C:\ProgramData\Bambuddy.
+
+name: Fork Windows installer
+
+on:
+  push:
+    tags:
+      - 'fork-*'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to create, such as fork-1.4.0-1 (empty: build only)'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-windows-installer-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Stamp build info
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $publish = 'false'
+          if ($env:INPUT_TAG) {
+            $tag = $env:INPUT_TAG.Trim()
+            $publish = 'true'
+          } elseif ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+            $publish = 'true'
+          } else {
+            $tag = 'dev-' + $env:GITHUB_SHA.Substring(0, 12)
+          }
+          if ($publish -eq 'true' -and $tag -notmatch '^fork-[0-9A-Za-z._-]+$') {
+            throw "Release tags must look like fork-1.4.0-1, got '$tag'"
+          }
+          "FORK_PUBLISH=$publish" >> $env:GITHUB_ENV
+          $info = [ordered]@{
+            tag      = $tag
+            commit   = $env:GITHUB_SHA
+            built_at = (Get-Date).ToUniversalTime().ToString('o')
+          }
+          $info | ConvertTo-Json | Set-Content -Encoding utf8NoBOM backend/app/business/build_info.json
+          Get-Content backend/app/business/build_info.json
+          "FORK_TAG=$tag" >> $env:GITHUB_ENV
+
+      - name: Stage installer artifacts
+        working-directory: installers/windows
+        shell: pwsh
+        run: |
+          python build.py
+          if ($LASTEXITCODE -ne 0) { throw "build.py failed with exit code $LASTEXITCODE" }
+          # build.py takes the version from a v* tag or APP_VERSION; the
+          # installer carries the fork tag instead.
+          $version = $env:FORK_TAG -replace '^fork-', ''
+          Set-Content -Encoding ascii build/staging/version.iss "#define MyAppVersion `"fork-$version`""
+          Set-Content -Encoding ascii build/staging/VERSION "fork-$version"
+
+      - name: Check the staged app carries the fork
+        shell: pwsh
+        run: |
+          $app = 'installers/windows/build/staging/app/backend/app/business'
+          foreach ($file in @('build_info.json', 'windows/update.ps1', 'windows/start-update.ps1', 'api.py')) {
+            if (-not (Test-Path (Join-Path $app $file))) { throw "missing from the staged app: $file" }
+          }
+
+      - name: Compile installer (ISCC)
+        working-directory: installers/windows
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" bambuddy.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+      - name: Name and checksum the installer
+        id: installer
+        shell: pwsh
+        working-directory: installers/windows/build/output
+        run: |
+          $built = @(Get-ChildItem -Filter *.exe)
+          if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
+          $name = "bambuddy-$($env:FORK_TAG)-windows-x64-setup.exe"
+          if ($built[0].Name -ne $name) { Rename-Item $built[0].FullName $name }
+          $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii "$name.sha256"
+          Get-Content "$name.sha256"
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: bambuddy-fork-windows-installer
+          path: installers/windows/build/output/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish release
+        if: env.FORK_PUBLISH == 'true'
+        shell: pwsh
+        working-directory: installers/windows/build/output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = '${{ steps.installer.outputs.name }}'
+          gh release view $env:FORK_TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # Published in the web UI or by an earlier run: attach the files.
+            gh release upload $env:FORK_TAG $name "$name.sha256" --clobber --repo $env:GITHUB_REPOSITORY
+          } else {
+            $ghArgs = @('release', 'create', $env:FORK_TAG, $name, "$name.sha256",
+                        '--repo', $env:GITHUB_REPOSITORY,
+                        '--target', $env:GITHUB_SHA,
+                        '--title', "Bambuddy fork $($env:FORK_TAG)",
+                        '--notes', "Windows installer of the Bambuddy fork at $($env:GITHUB_SHA). Install it, or press 'Actualizar el servidor' in Negocio > Tarifas.")
+            if ($env:FORK_TAG -match '-(test|rc)') { $ghArgs += '--prerelease' }
+            gh @ghArgs
+          }
+          if ($LASTEXITCODE -ne 0) { throw "publishing the release failed with exit code $LASTEXITCODE" }

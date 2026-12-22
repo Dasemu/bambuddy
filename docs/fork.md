@@ -20,10 +20,12 @@ that adds a business module (costs, products, prices, stock and sales for
 | Path | Contents |
 | --- | --- |
 | `backend/app/business/` | Business module backend: costs, prices, products, prints; updater guard, deploy requests (see [fork-business.md](fork-business.md)) |
+| `backend/app/business/windows/` | Windows updater run by the update button on the fork's Windows installer (see [fork-windows.md](fork-windows.md)) |
 | `backend/tests/business/` | Tests of the module |
 | `frontend/src/business/` | Business module frontend: screens, API client, its own `business` i18n namespace (Spanish, English fallback), tests |
 | `deploy/fork/` | Native install, deploy, backup and restore scripts, systemd units |
 | `scripts/fork/` | Upstream sync and check scripts |
+| `.github/workflows/fork-windows-installer.yml` | Builds and publishes the fork's Windows installer on `fork-*` tags |
 | `docs/fork*.md`, `docs/LESSONS.md`, `docs/sync/` | Fork documentation and sync reports |
 
 ## Upstream files touched by the fork
@@ -64,9 +66,14 @@ deploy scripts):
 - `business_startup()` sets the upstream setting `check_updates` to `false`,
   so no "update available" banner offers upstream releases.
 
+On the fork's Windows installer the flag defaults to on (there is no `.env`
+to write it into): upstream's check there would offer upstream's installer,
+which also replaces the fork.
+
 Deploy the fork with `POST /api/v1/business/system/deploy` (admin only, and
 only with authentication enabled) or `deploy/fork/update.sh` on the server.
-See [fork-install.md](fork-install.md).
+See [fork-install.md](fork-install.md) and, for Windows,
+[fork-windows.md](fork-windows.md).
 
 ## Syncing upstream
 

@@ -1,5 +1,7 @@
 # Installing the fork (native, systemd, LXC)
 
+For a Windows PC see [fork-windows.md](fork-windows.md).
+
 ## Checklist
 
 What the person with the server and the printer does, in order:
