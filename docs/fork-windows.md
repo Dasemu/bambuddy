@@ -62,17 +62,16 @@ newer installer over the old one; the data is kept.
 
 ### Making a release
 
-Tag a commit of `main` with `fork-<APP_VERSION>-<n>` and push the tag:
+On GitHub: **Actions → Fork Windows installer → Run workflow**, branch
+`main`, tag `fork-<APP_VERSION>-<n>` (for example `fork-1.4.0-1`). The run
+builds on GitHub's Windows runner, tags the commit it built and publishes the
+release with the installer and its `.sha256` (about 15 minutes). Pushing a
+`fork-*` tag, or publishing a release with a new `fork-*` tag in the web UI,
+does the same.
 
-```bash
-git tag fork-1.4.0-1 origin/main
-git push origin fork-1.4.0-1
-```
-
-The workflow builds on GitHub's Windows runner and publishes the release with
-the installer and its `.sha256`. A tag with `-test` or `-rc` in it is published
-as a prerelease, which the button ignores (install it by hand to try it). A
-manual run of the workflow only uploads the installer as a build artifact.
+A tag with `-test` or `-rc` in it is published as a prerelease, which the
+button ignores (install it by hand to try it). A run with no tag only uploads
+the installer as a build artifact.
 
 Upstream's own `windows-installer.yml` only runs on `v*` tags, which the fork
 never pushes.
