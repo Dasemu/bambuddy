@@ -392,3 +392,40 @@ class SavedQuoteOut(BaseModel):
     input: QuoteIn
     result: QuoteOut
     notes: str | None
+
+
+class MonthOut(BaseModel):
+    month: str
+    prints: int
+    failed_prints: int
+    failure_rate: OptionalPct
+    filament_grams: Amount
+    failed_grams: Amount
+    production_cost: Cents
+    failure_expense: Cents
+    pieces_good: int
+    pieces_rejected: int
+    units_sold: int
+    revenue: Cents
+    fees: Cents
+    cost_of_sales: Cents
+    gross_profit: Cents
+    net_profit: Cents
+
+
+class TopProductOut(BaseModel):
+    product_id: int
+    name: str
+    units_sold: int
+    revenue: Cents
+    profit: Cents
+    pieces_good: int
+
+
+class DashboardOut(BaseModel):
+    first: str
+    last: str
+    timezone: str
+    months: list[MonthOut]
+    totals: MonthOut
+    top_products: list[TopProductOut]

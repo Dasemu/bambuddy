@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.app.core.config import settings as app_settings
 
@@ -32,3 +33,20 @@ def deploy_dir() -> Path:
     if override:
         return Path(override)
     return Path(app_settings.base_dir) / "fork-deploy"
+
+
+DEFAULT_TIMEZONE = "Europe/Madrid"
+
+
+def business_timezone() -> ZoneInfo:
+    """Zone that decides which month a print or sale belongs to.
+
+    ``FORK_TIMEZONE``, else ``TZ``, else Europe/Madrid. Stored times are UTC.
+    """
+    for name in (os.environ.get("FORK_TIMEZONE"), os.environ.get("TZ"), DEFAULT_TIMEZONE):
+        if name and name.strip():
+            try:
+                return ZoneInfo(name.strip().lstrip(":"))
+            except (ZoneInfoNotFoundError, ValueError):
+                continue
+    return ZoneInfo("UTC")

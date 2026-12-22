@@ -5,18 +5,19 @@ the rest of Bambuddy). The deploy endpoint additionally needs authentication on.
 """
 
 import io
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.business import costing, deploy, schemas
+from backend.app.business.config import business_timezone
 from backend.app.business.models import (
     BizAllocation,
     BizChannel,
@@ -28,8 +29,13 @@ from backend.app.business.models import (
     BizSpoolPrice,
     BizStockMovement,
 )
-from backend.app.business.money import quantize_unit, to_decimal
-from backend.app.business.services import prints as print_service, sales as sales_service
+from backend.app.business.money import quantize_cents, quantize_unit, to_decimal
+from backend.app.business.services import (
+    dashboard as dashboard_service,
+    prints as print_service,
+    sales as sales_service,
+)
+from backend.app.business.services.export import CsvStyle, to_csv
 from backend.app.business.services.products import ProductCost, product_cost
 from backend.app.business.services.rates import current_rate_set, to_rates, update_rates
 from backend.app.core.auth import require_admin_if_auth_enabled
@@ -798,3 +804,211 @@ async def delete_adjustment(movement_id: int, _user: AdminUser, db: Db):
     if movement is None or movement.kind != "adjustment":
         raise HTTPException(status_code=404, detail="Adjustment not found")
     await db.delete(movement)
+
+
+# --- Dashboard and CSV export ------------------------------------------------------
+
+MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+Month = Annotated[str | None, Query(pattern=MONTH_PATTERN)]
+
+
+def _period(first: str | None, last: str | None) -> tuple[str, str]:
+    """Defaults to the last 12 months; at most 10 years."""
+    if first is None or last is None:
+        default_first, default_last = dashboard_service.last_months(12)
+        first, last = first or default_first, last or default_last
+    if first > last:
+        raise HTTPException(status_code=422, detail="The first month is after the last one.")
+    if len(dashboard_service.month_range(date.fromisoformat(f"{first}-01"), date.fromisoformat(f"{last}-01"))) > 120:
+        raise HTTPException(status_code=422, detail="The period can be 10 years at most.")
+    return first, last
+
+
+def _month_out(fig: dashboard_service.MonthFigures) -> schemas.MonthOut:
+    return schemas.MonthOut(
+        month=fig.month,
+        prints=fig.prints,
+        failed_prints=fig.failed_prints,
+        failure_rate=fig.failure_rate,
+        filament_grams=fig.filament_grams,
+        failed_grams=fig.failed_grams,
+        production_cost=fig.production_cost,
+        failure_expense=fig.failure_expense,
+        pieces_good=fig.pieces_good,
+        pieces_rejected=fig.pieces_rejected,
+        units_sold=fig.units_sold,
+        revenue=fig.revenue,
+        fees=fig.fees,
+        cost_of_sales=fig.cost_of_sales,
+        gross_profit=fig.gross_profit,
+        net_profit=fig.net_profit,
+    )
+
+
+@router.get("/dashboard", response_model=schemas.DashboardOut)
+async def get_dashboard(_user: AdminUser, db: Db, first: Month = None, last: Month = None, top: int = 5):
+    """Monthly filament use, costs, revenue, profit and failure rate, plus top products."""
+    first, last = _period(first, last)
+    tz = business_timezone()
+    board = await dashboard_service.build_dashboard(db, first, last, tz, top=max(1, min(top, 50)))
+    return schemas.DashboardOut(
+        first=first,
+        last=last,
+        timezone=tz.key,
+        months=[_month_out(m) for m in board.months],
+        totals=_month_out(board.totals),
+        top_products=[
+            schemas.TopProductOut(
+                product_id=p.product_id,
+                name=p.name,
+                units_sold=p.units_sold,
+                revenue=p.revenue,
+                profit=p.profit,
+                pieces_good=p.pieces_good,
+            )
+            for p in board.top_products
+        ],
+    )
+
+
+EXPORTS = ("monthly", "prints", "sales", "products", "stock")
+
+
+@router.get("/export/{dataset}.csv")
+async def export_csv(
+    dataset: str,
+    _user: AdminUser,
+    db: Db,
+    first: Month = None,
+    last: Month = None,
+    style: CsvStyle = CsvStyle.EXCEL,
+):
+    """Download data as CSV. monthly, prints and sales take the period; products
+    and stock are as of now."""
+    if dataset not in EXPORTS:
+        raise HTTPException(status_code=404, detail="Unknown export")
+    tz = business_timezone()
+    first, last = _period(first, last)
+    start, end = dashboard_service.utc_bounds(first, last, tz)
+    header: list[str]
+    rows: list[list[object]]
+    if dataset == "monthly":
+        board = await dashboard_service.build_dashboard(db, first, last, tz)
+        header = list(schemas.MonthOut.model_fields)
+        rows = [[getattr(_month_out(m), h) for h in header] for m in [*board.months, board.totals]]
+    elif dataset == "prints":
+        header = [
+            "id", "started_at", "name", "status", "source", "duration_minutes", "grams", "energy_kwh",
+            "filament_cost", "energy_cost", "machine_cost", "total_cost", "general_expense", "products", "rate_set_id",
+        ]  # fmt: skip
+        records = (
+            (
+                await db.execute(
+                    select(BizPrint)
+                    .where(BizPrint.started_at >= start, BizPrint.started_at < end)
+                    .order_by(BizPrint.started_at, BizPrint.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        rows = [
+            [
+                r.id,
+                r.started_at,
+                r.name,
+                r.status,
+                r.source,
+                round(r.duration_seconds / 60),
+                r.total_grams,
+                r.energy_kwh,
+                r.filament_cost,
+                r.energy_cost,
+                r.machine_cost,
+                r.total_cost,
+                r.is_expense,
+                " | ".join(f"{a.product.name} ({a.good}+{a.rejected})" for a in r.allocations),
+                r.rate_set_id,
+            ]  # fmt: skip
+            for r in records
+        ]
+    elif dataset == "sales":
+        header = [
+            "id", "sold_at", "product", "sku", "channel", "quantity", "unit_price", "unit_cost", "revenue",
+            "fee", "cost", "profit", "notes",
+        ]  # fmt: skip
+        sales = (
+            (
+                await db.execute(
+                    select(BizSale).where(BizSale.sold_at >= start, BizSale.sold_at < end).order_by(BizSale.sold_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        rows = [
+            [
+                s.id,
+                s.sold_at,
+                s.product.name,
+                s.product.sku,
+                s.channel.name,
+                s.quantity,
+                s.unit_price,
+                s.unit_cost,
+                quantize_cents(s.revenue),
+                quantize_cents(s.fee),
+                s.cost,
+                None if s.profit is None else quantize_cents(s.profit),
+                s.notes,
+            ]  # fmt: skip
+            for s in sales
+        ]
+    else:
+        levels = await sales_service.stock_levels(db)
+        rate_set = await current_rate_set(db)
+        products = (await db.execute(select(BizProduct).order_by(func.lower(BizProduct.name)))).scalars().all()
+        if dataset == "products":
+            header = [
+                "id", "name", "sku", "active", "reference_grams", "labour_minutes", "extras_per_piece",
+                "cost_per_piece", "multiplier", "rounding_rule", "manual_price", "price", "margin", "margin_pct", "stock",
+            ]  # fmt: skip
+            rows = []
+            for p in products:
+                cost = await product_cost(db, p, rate_set)
+                price = cost.price
+                line = levels.get(p.id)
+                rows.append(
+                    [
+                        p.id,
+                        p.name,
+                        p.sku,
+                        p.active,
+                        p.reference_grams,
+                        p.labour_minutes,
+                        cost.extras_per_piece,
+                        cost.cost_per_piece,
+                        cost.multiplier,
+                        cost.rounding_rule.value,
+                        p.manual_price,
+                        price.price if price else None,
+                        price.margin if price else None,
+                        price.margin_pct if price else None,
+                        line.on_hand if line else 0,
+                    ]  # fmt: skip
+                )
+        else:
+            header = ["product_id", "name", "sku", "produced", "sold", "adjusted", "on_hand", "unit_cost", "value"]
+            rows = []
+            for p in products:
+                line = levels.get(p.id) or sales_service.StockLine(p.id, 0, 0, 0)
+                unit = (await product_cost(db, p, rate_set)).cost_per_piece
+                value = quantize_unit(unit * line.on_hand) if unit is not None and line.on_hand > 0 else None
+                rows.append([p.id, p.name, p.sku, line.produced, line.sold, line.adjusted, line.on_hand, unit, value])
+    body = to_csv(header, rows, style, tz)
+    suffix = "" if dataset in ("products", "stock") else f"-{first}-{last}"
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="bambuddy-{dataset}{suffix}.csv"'},
+    )
