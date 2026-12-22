@@ -215,6 +215,7 @@ async def list_prints(
     db: Db,
     status: Annotated[str | None, Query(pattern="^(completed|failed|cancelled)$")] = None,
     unallocated: bool = False,
+    expense: bool = False,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
@@ -223,6 +224,8 @@ async def list_prints(
     query = select(BizPrint).order_by(BizPrint.started_at.desc(), BizPrint.id.desc())
     if status:
         query = query.where(BizPrint.status == status)
+    if expense:
+        query = query.where(BizPrint.status != "completed")
     if date_from:
         query = query.where(BizPrint.started_at >= date_from)
     if date_to:

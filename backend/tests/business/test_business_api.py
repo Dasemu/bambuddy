@@ -116,6 +116,16 @@ class TestManualPrints:
         )
         assert resp.status_code == 422
 
+    async def test_list_filters(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        done = await _manual_print(async_client)
+        failed = await _manual_print(async_client, status="failed")
+        cancelled = await _manual_print(async_client, status="cancelled")
+        ids = lambda resp: {p["id"] for p in resp.json()}  # noqa: E731
+        assert ids(await async_client.get(f"{API}/prints?expense=true")) == {failed["id"], cancelled["id"]}
+        assert ids(await async_client.get(f"{API}/prints?unallocated=true")) == {done["id"]}
+        assert ids(await async_client.get(f"{API}/prints?status=failed")) == {failed["id"]}
+
     async def test_explicit_kg_price_and_measured_energy(self, async_client: AsyncClient):
         await _set_rates(async_client)
         body = await _manual_print(
