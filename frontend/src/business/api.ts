@@ -286,6 +286,60 @@ export interface SavedQuote {
   notes: string | null;
 }
 
+export interface MonthFigures {
+  month: string;
+  prints: number;
+  failed_prints: number;
+  failure_rate: Dec | null;
+  filament_grams: Dec;
+  failed_grams: Dec;
+  production_cost: Dec;
+  failure_expense: Dec;
+  pieces_good: number;
+  pieces_rejected: number;
+  units_sold: number;
+  revenue: Dec;
+  fees: Dec;
+  cost_of_sales: Dec;
+  gross_profit: Dec;
+  net_profit: Dec;
+}
+
+export interface TopProduct {
+  product_id: number;
+  name: string;
+  units_sold: number;
+  revenue: Dec;
+  profit: Dec;
+  pieces_good: number;
+}
+
+export interface Dashboard {
+  first: string;
+  last: string;
+  timezone: string;
+  months: MonthFigures[];
+  totals: MonthFigures;
+  top_products: TopProduct[];
+}
+
+export type ExportDataset = 'monthly' | 'prints' | 'sales' | 'products' | 'stock';
+export const EXPORT_DATASETS: ExportDataset[] = ['monthly', 'prints', 'sales', 'products', 'stock'];
+
+export interface DeployStatus {
+  configured: boolean;
+  pending: { ref: string; requested_by?: string; requested_at?: string } | null;
+  status: {
+    state: 'running' | 'success' | 'failed';
+    message: string;
+    ref: string;
+    started_at: string;
+    finished_at: string | null;
+    commit: string;
+  } | null;
+  log_tail: string[] | string | null;
+}
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
   if (init.body && !(init.body instanceof FormData)) headers['Content-Type'] = 'application/json';
@@ -364,6 +418,26 @@ export const businessApi = {
   createSale: (data: SaleIn) => call<Sale>('/sales', json('POST', data)),
   deleteSale: (id: number) => call<void>(`/sales/${id}`, { method: 'DELETE' }),
 
+  getDashboard: (first: string, last: string) => call<Dashboard>(`/dashboard?first=${first}&last=${last}`),
+  /** Download a CSV through the authenticated client and save it. */
+  downloadCsv: async (dataset: ExportDataset, first: string, last: string, style: 'excel' | 'standard') => {
+    const token = getAuthToken();
+    const response = await fetch(`${BASE}/export/${dataset}.csv?first=${first}&last=${last}&style=${style}`, {
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) throw new ApiError(`HTTP ${response.status}`, response.status);
+    const disposition = response.headers.get('content-disposition') ?? '';
+    const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `bambuddy-${dataset}.csv`;
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+  getDeployStatus: () => call<DeployStatus>('/system/deploy'),
+  requestDeploy: (ref: string) => call<{ accepted: boolean }>('/system/deploy', json('POST', { ref })),
   getStock: () => call<StockLine[]>('/stock'),
   getMovements: (productId: number) => call<Movement[]>(`/stock/movements?product_id=${productId}`),
   addAdjustment: (productId: number, quantity: number, notes: string | null) =>

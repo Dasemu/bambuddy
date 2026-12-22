@@ -102,7 +102,8 @@ if as_service_user git rev-parse --verify --quiet "refs/tags/$ref^{commit}" >/de
 elif as_service_user git rev-parse --verify --quiet "refs/remotes/origin/$ref^{commit}" >/dev/null; then
   target="refs/remotes/origin/$ref"
 else
-  die "Ref not found on the fork: $ref"
+  warn "Ref not found on the fork: $ref"
+  rollback 1
 fi
 new_commit="$(as_service_user git rev-parse "$target^{commit}")"
 log "Target $target = $new_commit (current $old_commit)"
@@ -125,7 +126,11 @@ ensure_env_line FORK_BLOCK_UPSTREAM_UPDATER true
 log "Restarting $SERVICE_NAME"
 systemctl daemon-reload
 systemctl restart "$SERVICE_NAME"
-wait_healthy || die "Service did not become healthy at $HEALTH_URL"
+if ! wait_healthy; then
+  # die would exit without the ERR trap, leaving the broken version running.
+  warn "Service did not become healthy at $HEALTH_URL"
+  rollback 1
+fi
 
 write_status success "Deployed $ref at ${new_commit:0:12}"
 log "Deployed $ref at $new_commit"

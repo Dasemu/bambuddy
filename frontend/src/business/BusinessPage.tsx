@@ -1,8 +1,9 @@
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Boxes, Calculator, Disc3, Package, Printer, ShoppingCart, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { Boxes, Calculator, LayoutDashboard, Disc3, Package, Printer, ShoppingCart, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { BUSINESS_NS } from './i18n/register';
+import { DashboardTab } from './pages/DashboardTab';
 import { PrintsTab } from './pages/PrintsTab';
 import { ProductsTab } from './pages/ProductsTab';
 import { QuoteTab } from './pages/QuoteTab';
@@ -12,6 +13,7 @@ import { SalesTab } from './pages/SalesTab';
 import { StockTab } from './pages/StockTab';
 
 const TABS: { path: string; icon: LucideIcon; label: string }[] = [
+  { path: 'dashboard', icon: LayoutDashboard, label: 'tabs.dashboard' },
   { path: 'products', icon: Package, label: 'tabs.products' },
   { path: 'prints', icon: Printer, label: 'tabs.prints' },
   { path: 'sales', icon: ShoppingCart, label: 'tabs.sales' },
@@ -48,7 +50,8 @@ export function BusinessPage() {
         ))}
       </nav>
       <Routes>
-        <Route index element={<Navigate to="products" replace />} />
+        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route path="dashboard" element={<DashboardTab />} />
         <Route path="products" element={<ProductsTab />} />
         <Route path="prints" element={<PrintsTab />} />
         <Route path="sales" element={<SalesTab />} />
@@ -56,7 +59,7 @@ export function BusinessPage() {
         <Route path="quote" element={<QuoteTab />} />
         <Route path="rolls" element={<RollsTab />} />
         <Route path="rates" element={<RatesTab />} />
-        <Route path="*" element={<Navigate to="products" replace />} />
+        <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Routes>
     </div>
   );

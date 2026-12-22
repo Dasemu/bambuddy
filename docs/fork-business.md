@@ -77,6 +77,8 @@ grams scaled to the grams really used; the total grams as one line.
 | `GET/POST /quotes`, `DELETE /quotes/{id}` | Saved quotes, with rates and results frozen |
 | `GET/POST /channels`, `PATCH /channels/{id}` | Sales channels and their fees |
 | `GET/POST /sales`, `DELETE /sales/{id}` | Sales; price, cost and fee frozen when recorded |
+| `GET /dashboard?first=YYYY-MM&last=YYYY-MM` | Monthly figures and top products (default: last 12 months) |
+| `GET /export/{monthly,prints,sales,products,stock}.csv` | CSV export; `style=excel` (default) or `standard` |
 | `GET /stock`, `GET /stock/movements`, `POST /stock/adjustments`, `DELETE /stock/adjustments/{id}` | Stock per product and its movements |
 | `GET/POST /system/deploy` | Fork deploy (see fork-install.md) |
 
@@ -89,6 +91,7 @@ English as the fallback for every other language. Tabs:
 
 | Tab | Path | What it does |
 | --- | --- | --- |
+| Panel | `/business/dashboard` | Monthly revenue, costs, net profit, filament, failure rate, top products, CSV export (opens first) |
 | Productos | `/business/products` | Catalogue with photo, cost per piece, price and margin; edit dialog with cost breakdown, extras and print history |
 | Impresiones | `/business/prints` | Import from Bambuddy, manual entry, filters (all, unassigned, failed and cancelled), plate split by product |
 | Ventas | `/business/sales` | Record a sale (price defaults to the product's price), with cost, fee and profit |
@@ -115,3 +118,23 @@ strings; the browser never does money arithmetic.
   can go negative (a sale of pieces made before the module was in use); an
   adjustment fixes it.
 - A product with sales or stock movements is deactivated instead of deleted.
+
+## Dashboard and export
+
+Months follow the business time zone: `FORK_TIMEZONE`, else `TZ`, else
+Europe/Madrid (stored times are UTC). Per month:
+
+- production cost: total cost of completed prints;
+- failure expense: total cost of failed and cancelled prints;
+- revenue, fees and cost of sales: from the sales of the month, with the cost
+  frozen on each sale (a sale with unknown cost adds none);
+- gross profit = revenue − fees − cost of sales; net profit = gross profit −
+  failure expense;
+- failure rate = failed and cancelled prints / all prints.
+
+Top products rank by revenue, then pieces sold and produced; their profit
+counts only sales whose cost was known.
+
+CSV `excel` style: semicolons, decimal comma, UTF-8 with BOM, local times
+(opens directly in a Spanish Excel or LibreOffice). `standard`: commas,
+decimal point, no BOM.

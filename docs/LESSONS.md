@@ -2,6 +2,23 @@
 
 Short notes on things that were not obvious. Newest first.
 
+## 2026-12-22: sales, dashboard, deploy rehearsal
+
+- In `update.sh`, `die` exits without firing the ERR trap, so a failed health
+  check used to leave the new, broken version running. Failures after the
+  checkout must call `rollback` directly.
+- A deploy rehearsal without systemd works with a `systemctl` stand-in on
+  PATH that starts uvicorn as the service user, plus a bare clone as the fork
+  remote (`FORK_REPO_URL` accepts a path). In the cloud sandbox the service
+  user can't read root's CA bundle: copy it and repoint the `*_CA_*` / `SSL_*`
+  variables.
+- Stored times are naive UTC; months on the dashboard and times in CSV use
+  `FORK_TIMEZONE`, else `TZ` (upstream's unit sets it), else Europe/Madrid.
+- Spanish spreadsheets expect `;` and a decimal comma: the CSV default is
+  that style with a UTF-8 BOM, `style=standard` gives plain CSV.
+- The full backend suite with upstream's `-n 30` runs out of memory in the
+  cloud container; `-n 6` takes ~18 minutes.
+
 ## 2026-12-21: screens
 
 - i18next's store exists only after `init()`, so the module registers its
