@@ -7,20 +7,13 @@ import { useToast } from '../../contexts/ToastContext';
 import { businessApi, PRINT_STATUSES, type ManualPrintIn, type PrintStatus } from '../api';
 import { Dialog } from '../components/Dialog';
 import { DecimalInput, Field, IntInput, inputClass } from '../components/fields';
-import { parseDecimalInput } from '../format';
+import { nowLocal, parseDecimalInput } from '../format';
 import { BUSINESS_NS } from '../i18n/register';
 
 interface FilamentDraft {
   grams: string;
   material: string;
   kgPrice: string;
-}
-
-/** Local "now" as the value of a datetime-local field. */
-function nowLocal(): string {
-  const d = new Date();
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  return d.toISOString().slice(0, 16);
 }
 
 /** A print Bambuddy did not record, entered by hand. */

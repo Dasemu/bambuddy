@@ -5,7 +5,7 @@ the rest of Bambuddy). The deploy endpoint additionally needs authentication on.
 """
 
 import io
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
@@ -17,9 +17,19 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.business import costing, deploy, schemas
-from backend.app.business.models import BizAllocation, BizPrint, BizProduct, BizProductExtra, BizSpoolPrice
+from backend.app.business.models import (
+    BizAllocation,
+    BizChannel,
+    BizPrint,
+    BizProduct,
+    BizProductExtra,
+    BizQuote,
+    BizSale,
+    BizSpoolPrice,
+    BizStockMovement,
+)
 from backend.app.business.money import quantize_unit, to_decimal
-from backend.app.business.services import prints as print_service
+from backend.app.business.services import prints as print_service, sales as sales_service
 from backend.app.business.services.products import ProductCost, product_cost
 from backend.app.business.services.rates import current_rate_set, to_rates, update_rates
 from backend.app.core.auth import require_admin_if_auth_enabled
@@ -34,6 +44,11 @@ Db = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 PHOTO_MAX_BYTES = 8 * 1024 * 1024
 PHOTO_MAX_EDGE = 1600
+
+
+def _naive_utc(value: datetime) -> datetime:
+    """Stored datetimes are naive UTC, like upstream's."""
+    return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo else value
 
 
 def _photo_dir() -> Path:
@@ -253,7 +268,7 @@ async def create_manual_print(body: schemas.ManualPrintIn, _user: AdminUser, db:
             db,
             name=body.name,
             status=body.status,
-            started_at=body.started_at.replace(tzinfo=None),
+            started_at=_naive_utc(body.started_at),
             duration_seconds=body.duration_minutes * 60,
             filaments=[
                 print_service.FilamentLine(
@@ -266,6 +281,7 @@ async def create_manual_print(body: schemas.ManualPrintIn, _user: AdminUser, db:
         )
     except print_service.PrintError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await sales_service.sync_production(db, record)
     return _print_out(record)
 
 
@@ -286,8 +302,10 @@ async def update_print(print_id: int, body: schemas.PrintUpdate, _user: AdminUse
 @router.delete("/prints/{print_id}", status_code=204)
 async def delete_print(print_id: int, _user: AdminUser, db: Db):
     """Remove the module's copy. Bambuddy's own record is not touched; an
-    imported print can be imported again."""
-    await db.delete(await _get_print(db, print_id))
+    imported print can be imported again. Its production leaves the stock."""
+    record = await _get_print(db, print_id)
+    await sales_service.delete_print_movements(db, record.id)
+    await db.delete(record)
 
 
 @router.put("/prints/{print_id}/allocations", response_model=schemas.PrintOut)
@@ -307,6 +325,7 @@ async def put_allocations(print_id: int, body: list[schemas.AllocationIn], _user
         )
     except print_service.PrintError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await sales_service.sync_production(db, record)
     return _print_out(record)
 
 
@@ -354,6 +373,7 @@ async def _product_out(db: AsyncSession, product: BizProduct, rate_set=None) -> 
         "active": product.active,
         "extras": [schemas.ExtraOut.model_validate(e) for e in product.extras],
         "cost": _cost_out(await product_cost(db, product, rate_set)),
+        "stock": await sales_service.stock_on_hand(db, product.id),
     }
 
 
@@ -452,7 +472,7 @@ async def delete_product(product_id: int, _user: AdminUser, db: Db):
     """Delete a product with no production history; deactivate it otherwise."""
     product = await _get_product(db, product_id)
     used = (await db.execute(select(BizAllocation.id).where(BizAllocation.product_id == product_id).limit(1))).first()
-    if used:
+    if used or await sales_service.product_in_use(db, product_id):
         product.active = False
         return
     if product.photo_path:
@@ -506,9 +526,7 @@ async def delete_product_photo(product_id: int, _user: AdminUser, db: Db):
 # --- Quote ------------------------------------------------------------------------
 
 
-@router.post("/quote", response_model=schemas.QuoteOut)
-async def post_quote(body: schemas.QuoteIn, _user: AdminUser, db: Db):
-    """Estimate cost and price from slicer numbers, before printing."""
+async def _quote(db: AsyncSession, body: schemas.QuoteIn) -> schemas.QuoteOut:
     rate_set = await current_rate_set(db)
     result = costing.quote(
         costing.QuoteInput(
@@ -543,3 +561,240 @@ async def post_quote(body: schemas.QuoteIn, _user: AdminUser, db: Db):
         total_cost=result.total_cost,
         total_price=result.total_price,
     )
+
+
+@router.post("/quote", response_model=schemas.QuoteOut)
+async def post_quote(body: schemas.QuoteIn, _user: AdminUser, db: Db):
+    """Estimate cost and price from slicer numbers, before printing."""
+    return await _quote(db, body)
+
+
+def _saved_quote_out(q: BizQuote) -> schemas.SavedQuoteOut:
+    return schemas.SavedQuoteOut(
+        id=q.id,
+        name=q.name,
+        created_at=q.created_at,
+        input=schemas.QuoteIn.model_validate_json(q.input_json),
+        result=schemas.QuoteOut.model_validate_json(q.result_json),
+        notes=q.notes,
+    )
+
+
+@router.get("/quotes", response_model=list[schemas.SavedQuoteOut])
+async def list_quotes(_user: AdminUser, db: Db, limit: Annotated[int, Query(ge=1, le=500)] = 100):
+    rows = (await db.execute(select(BizQuote).order_by(BizQuote.id.desc()).limit(limit))).scalars().all()
+    return [_saved_quote_out(q) for q in rows]
+
+
+@router.post("/quotes", response_model=schemas.SavedQuoteOut, status_code=201)
+async def save_quote(body: schemas.SavedQuoteIn, _user: AdminUser, db: Db):
+    """Compute and keep a quote. Its rates and results stay as they were."""
+    result = await _quote(db, body.input)
+    record = BizQuote(
+        name=body.name,
+        rate_set_id=result.rate_set_id,
+        quantity=body.input.quantity,
+        unit_cost=result.unit_cost,
+        unit_price=result.unit_price.price,
+        total_price=result.total_price,
+        input_json=body.input.model_dump_json(),
+        result_json=result.model_dump_json(),
+        notes=body.notes,
+    )
+    db.add(record)
+    await db.flush()
+    await db.refresh(record)
+    return _saved_quote_out(record)
+
+
+@router.delete("/quotes/{quote_id}", status_code=204)
+async def delete_quote(quote_id: int, _user: AdminUser, db: Db):
+    record = await db.get(BizQuote, quote_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    await db.delete(record)
+
+
+# --- Channels, sales and stock -----------------------------------------------------
+
+
+@router.get("/channels", response_model=list[schemas.ChannelOut])
+async def list_channels(_user: AdminUser, db: Db):
+    await sales_service.default_channel(db)  # seeds "Venta física" on first use
+    return (await db.execute(select(BizChannel).order_by(BizChannel.id))).scalars().all()
+
+
+async def _check_channel_name(db: AsyncSession, name: str, channel_id: int | None = None) -> None:
+    query = select(BizChannel.id).where(func.lower(BizChannel.name) == name.lower())
+    if channel_id is not None:
+        query = query.where(BizChannel.id != channel_id)
+    if (await db.execute(query)).first():
+        raise HTTPException(status_code=409, detail="Another channel already has this name")
+
+
+@router.post("/channels", response_model=schemas.ChannelOut, status_code=201)
+async def create_channel(body: schemas.ChannelIn, _user: AdminUser, db: Db):
+    await _check_channel_name(db, body.name)
+    channel = BizChannel(**body.model_dump())
+    db.add(channel)
+    await db.flush()
+    return channel
+
+
+@router.patch("/channels/{channel_id}", response_model=schemas.ChannelOut)
+async def update_channel(channel_id: int, body: schemas.ChannelUpdate, _user: AdminUser, db: Db):
+    """Fee changes apply to new sales only; recorded sales keep their fee."""
+    channel = await db.get(BizChannel, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Channel not found")
+    changes = body.model_dump(exclude_unset=True, exclude_none=True)
+    if "name" in changes:
+        await _check_channel_name(db, changes["name"], channel_id)
+    for key, value in changes.items():
+        setattr(channel, key, value)
+    await db.flush()
+    return channel
+
+
+def _sale_out(sale: BizSale) -> schemas.SaleOut:
+    margin = None
+    if sale.profit is not None and sale.revenue:
+        margin = (sale.profit / sale.revenue * 100).quantize(Decimal("0.1"))
+    return schemas.SaleOut(
+        id=sale.id,
+        product_id=sale.product_id,
+        product_name=sale.product.name,
+        channel_id=sale.channel_id,
+        channel_name=sale.channel.name,
+        sold_at=sale.sold_at,
+        quantity=sale.quantity,
+        unit_price=sale.unit_price,
+        unit_cost=sale.unit_cost,
+        revenue=sale.revenue,
+        cost=sale.cost,
+        fee=sale.fee,
+        profit=sale.profit,
+        margin_pct=margin,
+        rate_set_id=sale.rate_set_id,
+        notes=sale.notes,
+    )
+
+
+@router.get("/sales", response_model=list[schemas.SaleOut])
+async def list_sales(
+    _user: AdminUser,
+    db: Db,
+    product_id: int | None = None,
+    channel_id: int | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    query = select(BizSale).order_by(BizSale.sold_at.desc(), BizSale.id.desc())
+    if product_id is not None:
+        query = query.where(BizSale.product_id == product_id)
+    if channel_id is not None:
+        query = query.where(BizSale.channel_id == channel_id)
+    if date_from:
+        query = query.where(BizSale.sold_at >= date_from)
+    if date_to:
+        query = query.where(BizSale.sold_at < date_to)
+    rows = (await db.execute(query.limit(limit).offset(offset))).scalars().all()
+    return [_sale_out(s) for s in rows]
+
+
+@router.post("/sales", response_model=schemas.SaleOut, status_code=201)
+async def create_sale(body: schemas.SaleIn, _user: AdminUser, db: Db):
+    """Record a sale. Price defaults to the product's price; its cost is frozen."""
+    try:
+        sale = await sales_service.create_sale(
+            db,
+            sales_service.SaleRequest(
+                product_id=body.product_id,
+                quantity=body.quantity,
+                sold_at=_naive_utc(body.sold_at),
+                channel_id=body.channel_id,
+                unit_price=body.unit_price,
+                notes=body.notes,
+            ),
+        )
+    except sales_service.SaleError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _sale_out(sale)
+
+
+@router.delete("/sales/{sale_id}", status_code=204)
+async def delete_sale(sale_id: int, _user: AdminUser, db: Db):
+    """Remove a sale recorded by mistake; its pieces go back to stock."""
+    sale = await db.get(BizSale, sale_id)
+    if sale is None:
+        raise HTTPException(status_code=404, detail="Sale not found")
+    await sales_service.delete_sale(db, sale)
+
+
+@router.get("/stock", response_model=list[schemas.StockOut])
+async def list_stock(_user: AdminUser, db: Db, include_inactive: bool = False):
+    """Stock per product, with its value at the current cost per piece."""
+    levels = await sales_service.stock_levels(db)
+    query = select(BizProduct).order_by(func.lower(BizProduct.name))
+    if not include_inactive:
+        query = query.where(BizProduct.active.is_(True))
+    rate_set = await current_rate_set(db)
+    out = []
+    for product in (await db.execute(query)).scalars().all():
+        line = levels.get(product.id) or sales_service.StockLine(product.id, 0, 0, 0)
+        unit_cost = (await product_cost(db, product, rate_set)).cost_per_piece
+        value = quantize_unit(unit_cost * line.on_hand) if unit_cost is not None and line.on_hand > 0 else None
+        out.append(
+            schemas.StockOut(
+                product_id=product.id,
+                product_name=product.name,
+                sku=product.sku,
+                active=product.active,
+                produced=line.produced,
+                sold=line.sold,
+                adjusted=line.adjusted,
+                on_hand=line.on_hand,
+                unit_cost=unit_cost,
+                value=value,
+            )
+        )
+    return out
+
+
+@router.get("/stock/movements", response_model=list[schemas.MovementOut])
+async def list_movements(
+    _user: AdminUser, db: Db, product_id: int | None = None, limit: Annotated[int, Query(ge=1, le=1000)] = 200
+):
+    query = select(BizStockMovement).order_by(BizStockMovement.occurred_at.desc(), BizStockMovement.id.desc())
+    if product_id is not None:
+        query = query.where(BizStockMovement.product_id == product_id)
+    return (await db.execute(query.limit(limit))).scalars().all()
+
+
+@router.post("/stock/adjustments", response_model=schemas.MovementOut, status_code=201)
+async def create_adjustment(body: schemas.AdjustmentIn, _user: AdminUser, db: Db):
+    """Correct the stock by hand: + pieces found, - pieces lost, broken or given away."""
+    if body.quantity == 0:
+        raise HTTPException(status_code=422, detail="The adjustment cannot be zero.")
+    await _get_product(db, body.product_id)
+    when = body.occurred_at or datetime.now(UTC)
+    movement = BizStockMovement(
+        product_id=body.product_id,
+        kind="adjustment",
+        quantity=body.quantity,
+        occurred_at=_naive_utc(when),
+        notes=body.notes,
+    )
+    db.add(movement)
+    await db.flush()
+    return movement
+
+
+@router.delete("/stock/adjustments/{movement_id}", status_code=204)
+async def delete_adjustment(movement_id: int, _user: AdminUser, db: Db):
+    movement = await db.get(BizStockMovement, movement_id)
+    if movement is None or movement.kind != "adjustment":
+        raise HTTPException(status_code=404, detail="Adjustment not found")
+    await db.delete(movement)

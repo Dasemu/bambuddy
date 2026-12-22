@@ -415,3 +415,188 @@ class TestAuth:
         for method, path in [("get", "/rates"), ("get", "/products"), ("get", "/prints"), ("post", "/quote")]:
             resp = await getattr(async_client, method)(f"{API}{path}")
             assert resp.status_code == 401, path
+
+
+async def _allocated_print(client: AsyncClient, product_id: int, good: int = 4, rejected: int = 0) -> dict:
+    record = await _manual_print(client)
+    resp = await client.put(
+        f"{API}/prints/{record['id']}/allocations",
+        json=[{"product_id": product_id, "good": good, "rejected": rejected}],
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def _stock(client: AsyncClient, product_id: int) -> dict:
+    resp = await client.get(f"{API}/stock")
+    assert resp.status_code == 200, resp.text
+    return next(s for s in resp.json() if s["product_id"] == product_id)
+
+
+class TestSalesAndStock:
+    async def test_default_channel_is_physical_without_fees(self, async_client: AsyncClient):
+        channels = (await async_client.get(f"{API}/channels")).json()
+        assert [(c["name"], c["fee_pct"], c["fee_fixed"]) for c in channels] == [("Venta física", "0.0000", "0.0000")]
+
+    async def test_sale_at_product_price_freezes_cost(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        product = await _product(async_client)
+        await _allocated_print(async_client, product["id"])
+        # plate 2.348 / 4 = 0.587 + labour 2.50 = 3.087 per piece; x 2.5 = 7.7175 -> 7.90
+        resp = await async_client.post(
+            f"{API}/sales", json={"product_id": product["id"], "quantity": 3, "sold_at": T0.isoformat()}
+        )
+        assert resp.status_code == 201, resp.text
+        sale = resp.json()
+        assert sale["unit_price"] == "7.9000"
+        assert sale["unit_cost"] == "3.0870"
+        assert (sale["revenue"], sale["cost"], sale["fee"], sale["profit"]) == ("23.70", "9.2610", "0.00", "14.4400")
+        assert sale["margin_pct"] == "60.9"
+        assert sale["channel_name"] == "Venta física"
+
+        # A later rate change does not touch the recorded sale.
+        await _set_rates(async_client, labour_eur_per_hour="30")
+        again = (await async_client.get(f"{API}/sales")).json()[0]
+        assert again["unit_cost"] == "3.0870" and again["profit"] == "14.4400"
+
+    async def test_channel_fee_applies_to_new_sales_only(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        product = await _product(async_client)
+        await _allocated_print(async_client, product["id"])
+        resp = await async_client.post(
+            f"{API}/channels", json={"name": "Tienda online", "fee_pct": "10", "fee_fixed": "0,35"}
+        )
+        assert resp.status_code == 201, resp.text
+        channel = resp.json()
+        sale = (
+            await async_client.post(
+                f"{API}/sales",
+                json={
+                    "product_id": product["id"],
+                    "quantity": 2,
+                    "unit_price": "9.90",
+                    "channel_id": channel["id"],
+                    "sold_at": T0.isoformat(),
+                },
+            )
+        ).json()
+        assert (sale["revenue"], sale["fee"], sale["profit"]) == ("19.80", "2.33", "11.3000")
+        patched = await async_client.patch(f"{API}/channels/{channel['id']}", json={"fee_pct": "20"})
+        assert patched.status_code == 200
+        assert (await async_client.get(f"{API}/sales")).json()[0]["fee"] == "2.33"
+        dup = await async_client.post(f"{API}/channels", json={"name": "tienda ONLINE"})
+        assert dup.status_code == 409
+
+    async def test_stock_follows_split_sales_and_adjustments(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        product = await _product(async_client)
+        record = await _allocated_print(async_client, product["id"], good=4, rejected=1)
+        assert (await _stock(async_client, product["id"]))["on_hand"] == 4
+
+        sale = (
+            await async_client.post(
+                f"{API}/sales", json={"product_id": product["id"], "quantity": 5, "sold_at": T0.isoformat()}
+            )
+        ).json()
+        stock = await _stock(async_client, product["id"])
+        assert (stock["produced"], stock["sold"], stock["on_hand"], stock["value"]) == (4, 5, -1, None)
+
+        adj = await async_client.post(
+            f"{API}/stock/adjustments", json={"product_id": product["id"], "quantity": 2, "notes": "recuento"}
+        )
+        assert adj.status_code == 201, adj.text
+        stock = await _stock(async_client, product["id"])
+        assert (stock["adjusted"], stock["on_hand"]) == (2, 1)
+        assert stock["value"] == "3.0870"
+
+        # Re-splitting the plate rewrites its production.
+        await async_client.put(
+            f"{API}/prints/{record['id']}/allocations", json=[{"product_id": product["id"], "good": 6}]
+        )
+        assert (await _stock(async_client, product["id"]))["on_hand"] == 3
+
+        # Deleting the sale returns its pieces; deleting the print removes its production.
+        assert (await async_client.delete(f"{API}/sales/{sale['id']}")).status_code == 204
+        assert (await _stock(async_client, product["id"]))["on_hand"] == 8
+        assert (await async_client.delete(f"{API}/prints/{record['id']}")).status_code == 204
+        stock = await _stock(async_client, product["id"])
+        assert (stock["produced"], stock["on_hand"]) == (0, 2)
+
+        kinds = [
+            m["kind"] for m in (await async_client.get(f"{API}/stock/movements?product_id={product['id']}")).json()
+        ]
+        assert kinds == ["adjustment"]
+        product_out = (await async_client.get(f"{API}/products/{product['id']}")).json()
+        assert product_out["stock"] == 2
+
+    async def test_sale_validation(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        product = await _product(async_client)
+        no_price = await async_client.post(
+            f"{API}/sales", json={"product_id": product["id"], "quantity": 1, "sold_at": T0.isoformat()}
+        )
+        assert no_price.status_code == 422  # no production yet: price must be entered
+        manual = await async_client.post(
+            f"{API}/sales",
+            json={"product_id": product["id"], "quantity": 1, "unit_price": "5", "sold_at": T0.isoformat()},
+        )
+        assert manual.status_code == 201
+        assert manual.json()["cost"] is None and manual.json()["profit"] is None
+        for bad in [{"quantity": 0}, {"product_id": 9999}, {"channel_id": 9999}, {"unit_price": "-1"}]:
+            body = {"product_id": product["id"], "quantity": 1, "unit_price": "5", "sold_at": T0.isoformat(), **bad}
+            assert (await async_client.post(f"{API}/sales", json=body)).status_code == 422, bad
+        zero = await async_client.post(f"{API}/stock/adjustments", json={"product_id": product["id"], "quantity": 0})
+        assert zero.status_code == 422
+
+    async def test_sold_product_is_deactivated_not_deleted(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        product = await _product(async_client)
+        await async_client.post(
+            f"{API}/sales",
+            json={"product_id": product["id"], "quantity": 1, "unit_price": "5", "sold_at": T0.isoformat()},
+        )
+        assert (await async_client.delete(f"{API}/products/{product['id']}")).status_code == 204
+        assert (await async_client.get(f"{API}/products/{product['id']}")).json()["active"] is False
+
+    async def test_sale_time_stored_in_utc(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        product = await _product(async_client)
+        sale = (
+            await async_client.post(
+                f"{API}/sales",
+                json={
+                    "product_id": product["id"],
+                    "quantity": 1,
+                    "unit_price": "5",
+                    "sold_at": "2026-12-01T12:00:00+01:00",
+                },
+            )
+        ).json()
+        assert sale["sold_at"].startswith("2026-12-01T11:00:00")
+
+
+class TestSavedQuotes:
+    async def test_saved_quote_keeps_its_rates(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        body = {
+            "name": "Pedido 10 dragones",
+            "input": {
+                "grams_per_plate": "85",
+                "print_minutes_per_plate": "120",
+                "pieces_per_plate": 4,
+                "quantity": 10,
+                "labour_minutes_per_piece": "10",
+                "extras_per_piece": "0,80",
+            },
+        }
+        resp = await async_client.post(f"{API}/quotes", json=body)
+        assert resp.status_code == 201, resp.text
+        saved = resp.json()
+        assert saved["result"]["unit_cost"] == "3.8870"
+        assert saved["result"]["total_price"] == "99.00"
+        await _set_rates(async_client, labour_eur_per_hour="30")
+        listed = (await async_client.get(f"{API}/quotes")).json()
+        assert listed[0]["result"]["unit_cost"] == "3.8870"
+        assert listed[0]["input"]["extras_per_piece"] == "0.8000"
+        assert (await async_client.delete(f"{API}/quotes/{saved['id']}")).status_code == 204
+        assert (await async_client.get(f"{API}/quotes")).json() == []

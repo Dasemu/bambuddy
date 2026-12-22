@@ -8,6 +8,7 @@ import { businessApi, ROUNDING_RULES, type Rates, type RatesUpdate, type Roundin
 import { DecimalInput, Field, IntInput, inputClass } from '../components/fields';
 import { decimalToInput, formatDateTime, formatDecimal, formatEur, parseDecimalInput } from '../format';
 import { BUSINESS_NS } from '../i18n/register';
+import { ChannelsCard } from './ChannelsCard';
 
 const DECIMAL_FIELDS = [
   ['filament_eur_per_kg', 'rates.filament'],
@@ -127,6 +128,7 @@ export function RatesTab() {
           ))}
         </ul>
       </Card>
+      <ChannelsCard />
     </div>
   );
 }

@@ -47,6 +47,10 @@ upstream settings `default_filament_cost` and `energy_cost_per_kwh`.
 | `biz_print`, `biz_print_filament` | Prints with frozen costs, grams per filament |
 | `biz_product`, `biz_product_extra` | Catalogue, per-piece extras |
 | `biz_allocation` | Plate split: product, good, rejected, grams, cost share |
+| `biz_channel` | Sales channels: name, fee percentage, fixed fee per sale |
+| `biz_sale` | Sales with frozen price, cost, fee and profit |
+| `biz_stock_movement` | Production, sale and adjustment movements (stock = sum) |
+| `biz_quote` | Saved quotes: inputs and results as JSON, rate set |
 
 Upstream rows are referenced by plain ids (`print_log_entry_id`,
 `upstream_archive_ref`, `spool_id`, `spool_ref`), never by foreign keys.
@@ -70,6 +74,10 @@ grams scaled to the grams really used; the total grams as one line.
 | `GET/POST /products`, `GET/PATCH/DELETE /products/{id}` | Catalogue with cost and price |
 | `POST/GET/DELETE /products/{id}/photo` | Product photo (JPEG, max 1600 px) |
 | `POST /quote` | Estimate from slicer grams, time and quantity |
+| `GET/POST /quotes`, `DELETE /quotes/{id}` | Saved quotes, with rates and results frozen |
+| `GET/POST /channels`, `PATCH /channels/{id}` | Sales channels and their fees |
+| `GET/POST /sales`, `DELETE /sales/{id}` | Sales; price, cost and fee frozen when recorded |
+| `GET /stock`, `GET /stock/movements`, `POST /stock/adjustments`, `DELETE /stock/adjustments/{id}` | Stock per product and its movements |
 | `GET/POST /system/deploy` | Fork deploy (see fork-install.md) |
 
 Deleting a product with production history deactivates it instead.
@@ -83,9 +91,27 @@ English as the fallback for every other language. Tabs:
 | --- | --- | --- |
 | Productos | `/business/products` | Catalogue with photo, cost per piece, price and margin; edit dialog with cost breakdown, extras and print history |
 | Impresiones | `/business/prints` | Import from Bambuddy, manual entry, filters (all, unassigned, failed and cancelled), plate split by product |
-| Calculadora | `/business/quote` | Quote from slicer grams, time, pieces per plate and quantity |
+| Ventas | `/business/sales` | Record a sale (price defaults to the product's price), with cost, fee and profit |
+| Stock | `/business/stock` | Pieces on hand per product, value at cost, movements and manual adjustments |
+| Calculadora | `/business/quote` | Quote from slicer grams, time, pieces per plate and quantity; save, reload and delete quotes |
 | Rollos | `/business/rolls` | Price paid per roll and roll weight, giving the €/kg of each spool |
-| Tarifas | `/business/rates` | All rates; saving adds a version, with the earlier versions listed |
+| Tarifas | `/business/rates` | All rates; saving adds a version, with the earlier versions listed. Sales channels and their fees |
 
 Amounts are typed with a comma or a dot and sent to the API as decimal
 strings; the browser never does money arithmetic.
+
+## Sales and stock
+
+- A sale stores its unit price, the product's cost per piece at that moment,
+  the channel fee and the profit. Later changes to rates, costs or fees do not
+  touch it. Revenue and fee are rounded to the cent (half up); profit is
+  revenue − fee − cost. With no production yet the cost is unknown and the
+  sale needs an explicit price.
+- Channel fee = revenue × percentage / 100 + fixed amount per sale. The
+  default channel, "Venta física", has no fee.
+- Stock on hand is the sum of `biz_stock_movement`: production rows mirror the
+  good pieces of each print's split (rewritten when the split changes, removed
+  with the print), sale rows subtract, adjustments are entered by hand. Stock
+  can go negative (a sale of pieces made before the module was in use); an
+  adjustment fixes it.
+- A product with sales or stock movements is deactivated instead of deleted.

@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { useToast } from '../../contexts/ToastContext';
-import { businessApi, ROUNDING_RULES, type QuoteIn, type RoundingRule } from '../api';
+import { businessApi, ROUNDING_RULES, type QuoteIn, type QuoteOut, type RoundingRule, type SavedQuote } from '../api';
 import { DecimalInput, Field, IntInput, Row, inputClass } from '../components/fields';
-import { decimalToInput, formatEur, formatPct, parseDecimalInput } from '../format';
+import { decimalToInput, formatDateTime, formatEur, formatPct, parseDecimalInput } from '../format';
 import { BUSINESS_NS } from '../i18n/register';
 
 const EMPTY = {
@@ -26,11 +27,45 @@ export function QuoteTab() {
   const { t } = useTranslation(BUSINESS_NS);
   const { showToast } = useToast();
   const rates = useQuery({ queryKey: ['business', 'rates'], queryFn: businessApi.getRates });
+  const queryClient = useQueryClient();
   const [form, setForm] = useState(EMPTY);
+  const [shown, setShown] = useState<{ input: QuoteIn; result: QuoteOut } | null>(null);
+  const [name, setName] = useState('');
+  const onError = (e: Error) => showToast(t('common.error', { message: e.message }), 'error');
   const quote = useMutation({
-    mutationFn: (data: QuoteIn) => businessApi.quote(data),
-    onError: (e: Error) => showToast(t('common.error', { message: e.message }), 'error'),
+    mutationFn: (data: QuoteIn) => businessApi.quote(data).then((result) => ({ input: data, result })),
+    onSuccess: setShown,
+    onError,
   });
+  const saved = useQuery({ queryKey: ['business', 'quotes'], queryFn: businessApi.getQuotes });
+  const refreshSaved = () => void queryClient.invalidateQueries({ queryKey: ['business', 'quotes'] });
+  const save = useMutation({
+    mutationFn: () => businessApi.saveQuote(name.trim(), (shown as { input: QuoteIn }).input),
+    onSuccess: (q) => {
+      setShown({ input: q.input, result: q.result });
+      setName('');
+      showToast(t('common.saved'), 'success');
+      refreshSaved();
+    },
+    onError,
+  });
+  const remove = useMutation({ mutationFn: (id: number) => businessApi.deleteQuote(id), onSuccess: refreshSaved, onError });
+
+  const load = (q: SavedQuote) => {
+    const i = q.input;
+    setForm({
+      grams: decimalToInput(i.grams_per_plate),
+      kgPrice: decimalToInput(i.eur_per_kg),
+      minutes: decimalToInput(i.print_minutes_per_plate),
+      piecesPerPlate: String(i.pieces_per_plate),
+      quantity: String(i.quantity),
+      labour: decimalToInput(i.labour_minutes_per_piece),
+      extras: decimalToInput(i.extras_per_piece),
+      multiplier: decimalToInput(i.multiplier),
+      rounding: i.rounding_rule ?? '',
+    });
+    setShown({ input: i, result: q.result });
+  };
 
   const set = (key: keyof typeof EMPTY) => (value: string) => setForm({ ...form, [key]: value });
   const grams = parseDecimalInput(form.grams);
@@ -67,7 +102,7 @@ export function QuoteTab() {
     });
   };
 
-  const result = quote.data;
+  const result = shown?.result;
   const r = rates.data;
 
   return (
@@ -137,8 +172,45 @@ export function QuoteTab() {
           <Row label={t('quote.totalCost')} value={formatEur(result.total_cost)} />
           <Row label={t('quote.totalPrice')} value={formatEur(result.total_price)} strong />
           <p className="text-xs text-bambu-gray mt-2">{t('rates.version', { id: result.rate_set_id })}</p>
+          <div className="mt-3 flex gap-2 items-end">
+            <Field label={t('quotes.name')} className="flex-1">
+              <input className={inputClass} value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Button onClick={() => save.mutate()} disabled={!name.trim() || save.isPending}>
+              {t('quotes.save')}
+            </Button>
+          </div>
         </Card>
       )}
+      <Card className="p-4 lg:col-span-2">
+        <h3 className="font-semibold text-white mb-2">{t('quotes.saved')}</h3>
+        {saved.data?.length === 0 && <p className="text-sm text-bambu-gray">{t('quotes.empty')}</p>}
+        <ul className="divide-y divide-bambu-dark-tertiary text-sm">
+          {saved.data?.map((q) => (
+            <li key={q.id} className="py-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-white truncate">{q.name}</div>
+                <div className="text-xs text-bambu-gray">
+                  {q.created_at ? `${formatDateTime(q.created_at)} · ` : ''}
+                  {t('quotes.summary', {
+                    quantity: q.input.quantity,
+                    price: formatEur(q.result.unit_price.price),
+                    total: formatEur(q.result.total_price),
+                  })}
+                </div>
+              </div>
+              <div className="flex gap-1 shrink-0">
+                <Button variant="secondary" size="sm" onClick={() => load(q)}>
+                  {t('quotes.load')}
+                </Button>
+                <Button variant="ghost" size="sm" aria-label={t('common.delete')} onClick={() => remove.mutate(q.id)}>
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
     </div>
   );
 }
