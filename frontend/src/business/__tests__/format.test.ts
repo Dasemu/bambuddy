@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decimalToInput, formatDuration, formatEur, formatPct, parseDecimalInput } from '../format';
+import { decimalToInput, formatDuration, formatEur, formatMonth, formatPct, monthsBack, parseDecimalInput } from '../format';
 
 const nbsp = (s: string) => s.replace(/\u00a0|\u202f/g, ' ');
 
@@ -32,5 +32,12 @@ describe('business format', () => {
     expect(decimalToInput('3.0000')).toBe('3');
     expect(decimalToInput('0.0312')).toBe('0,0312');
     expect(decimalToInput(null)).toBe('');
+  });
+
+  it('names months and periods', () => {
+    expect(formatMonth('2026-12')).toMatch(/dic.*2026/);
+    expect(monthsBack(12, new Date(2026, 11, 22))).toEqual({ first: '2026-01', last: '2026-12' });
+    expect(monthsBack(3, new Date(2027, 0, 5))).toEqual({ first: '2026-11', last: '2027-01' });
+    expect(monthsBack(1, new Date(2026, 4, 31))).toEqual({ first: '2026-05', last: '2026-05' });
   });
 });

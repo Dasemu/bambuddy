@@ -72,3 +72,16 @@ export function nowLocal(): string {
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 16);
 }
+
+/** "2026-12" -> "dic 2026". */
+export function formatMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return new Intl.DateTimeFormat(LOCALE, { month: 'short', year: 'numeric' }).format(new Date(y, m - 1, 1));
+}
+
+/** The YYYY-MM months from n−1 months before the current one up to it. */
+export function monthsBack(n: number, today = new Date()): { first: string; last: string } {
+  const key = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const start = new Date(today.getFullYear(), today.getMonth() - (n - 1), 1);
+  return { first: key(start), last: key(today) };
+}
