@@ -2,6 +2,25 @@
 
 Short notes on things that were not obvious. Newest first.
 
+## 2026-12-22: Windows installer
+
+- Upstream ships a Windows installer (Inno Setup + NSSM, `installers/windows/`)
+  that copies the source without `.git`, so the git updater is off there and
+  upstream's update check links upstream's `.exe`, which would replace the
+  fork. The fork builds the same installer from its own repo instead.
+- An updater started by the service cannot be its child: NSSM kills the
+  service's process tree on stop, and the installer stops the service. It runs
+  as a scheduled task.
+- `C:\ProgramData\Bambuddy` is writable by every local user (the installer
+  grants users-modify), so anything that SYSTEM executes, such as the
+  downloaded installer, lives in a SYSTEM/Administrators-only directory.
+- Built-in Windows account names are translated (Administradores); ACLs use
+  SIDs.
+- In PowerShell, `Write-Output` inside a function becomes part of its return
+  value; log with `Write-Host`. Windows PowerShell 5.1 writes a BOM with
+  `-Encoding UTF8`, so files read by Python are written with .NET
+  `UTF8Encoding($false)` and read with `utf-8-sig`.
+
 ## 2026-12-22: sales, dashboard, deploy rehearsal
 
 - In `update.sh`, `die` exits without firing the ERR trap, so a failed health
