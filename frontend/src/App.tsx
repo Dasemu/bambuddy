@@ -26,6 +26,7 @@ const SettingsPage = lazyPage(() => import('./pages/SettingsPage'), 'SettingsPag
 const ConnectSlicerPage = lazyPage(() => import('./pages/ConnectSlicerPage'), 'ConnectSlicerPage');
 const FinancePage = lazyPage(() => import('./pages/FinancePage'), 'FinancePage');
 const ProfilesPage = lazyPage(() => import('./pages/ProfilesPage'), 'ProfilesPage');
+const BusinessPage = lazyPage(() => import('./business/BusinessPage'), 'BusinessPage'); // fork: business module
 const MaintenancePage = lazyPage(() => import('./pages/MaintenancePage'), 'MaintenancePage');
 const ProjectsPage = lazyPage(() => import('./pages/ProjectsPage'), 'ProjectsPage');
 const ProjectDetailPage = lazyPage(() => import('./pages/ProjectDetailPage'), 'ProjectDetailPage');
@@ -255,6 +256,7 @@ function App() {
                   <Route path="profiles" element={<ProfilesPage />} />
                   <Route path="finance" element={<PermissionRoute permission="cost_centers:read_own"><FinancePage /></PermissionRoute>} />
                   <Route path="maintenance" element={<MaintenancePage />} />
+                  <Route path="business/*" element={<BusinessPage />} /> {/* fork: business module */}
                   <Route path="projects" element={<ProjectsPage />} />
                   <Route path="projects/:id" element={<ProjectDetailPage />} />
                   <Route path="inventory" element={<InventoryPage />} />

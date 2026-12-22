@@ -1,0 +1,417 @@
+"""Business module API: rates, spool prices, prints, plate split, products, quote."""
+
+import io
+from datetime import datetime, timedelta
+from decimal import Decimal as D
+
+import pytest
+from httpx import AsyncClient
+from PIL import Image
+
+from backend.app.models.archive import PrintArchive
+from backend.app.models.print_log import PrintLogEntry
+from backend.app.models.spool import Spool
+from backend.app.models.spool_usage_history import SpoolUsageHistory
+
+pytestmark = pytest.mark.integration
+
+API = "/api/v1/business"
+RATES = {
+    "filament_eur_per_kg": "20",
+    "energy_eur_per_kwh": "0.20",
+    "printer_power_kw": "0.12",
+    "machine_eur_per_hour": "0.30",
+    "labour_eur_per_hour": "15",
+    "price_multiplier": "2.5",
+    "rounding_rule": "end_90",
+}
+T0 = datetime(2026, 12, 1, 10, 0, 0)
+
+
+async def _set_rates(client: AsyncClient, **changes) -> dict:
+    resp = await client.put(f"{API}/rates", json={**RATES, **changes})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def _manual_print(client: AsyncClient, **overrides) -> dict:
+    body = {
+        "name": "Placa dragones",
+        "status": "completed",
+        "started_at": T0.isoformat(),
+        "duration_minutes": 120,
+        "filaments": [{"grams": "85", "material": "PLA"}],
+    }
+    body.update(overrides)
+    resp = await client.post(f"{API}/prints", json=body)
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+async def _product(client: AsyncClient, **overrides) -> dict:
+    body = {"name": "Dragón", "reference_grams": "20", "labour_minutes": "10", "extras": []}
+    body.update(overrides)
+    resp = await client.post(f"{API}/products", json=body)
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+class TestRates:
+    async def test_first_read_seeds_from_upstream_settings(self, async_client: AsyncClient):
+        resp = await async_client.patch(
+            "/api/v1/settings", json={"default_filament_cost": 21.5, "energy_cost_per_kwh": 0.18}
+        )
+        assert resp.status_code == 200, resp.text
+        resp = await async_client.get(f"{API}/rates")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert D(body["filament_eur_per_kg"]) == D("21.5")
+        assert D(body["energy_eur_per_kwh"]) == D("0.18")
+        assert body["rounding_rule"] == "end_90"
+
+    async def test_update_adds_a_version(self, async_client: AsyncClient):
+        first = (await async_client.get(f"{API}/rates")).json()
+        second = await _set_rates(async_client, labour_eur_per_hour="18,50")
+        assert second["id"] != first["id"]
+        assert second["labour_eur_per_hour"] == "18.5000"
+        history = (await async_client.get(f"{API}/rates/history")).json()
+        assert [h["id"] for h in history][:2] == [second["id"], first["id"]]
+
+    async def test_invalid_values_rejected(self, async_client: AsyncClient):
+        assert (await async_client.put(f"{API}/rates", json={"price_multiplier": "0"})).status_code == 422
+        assert (await async_client.put(f"{API}/rates", json={"rounding_rule": "nope"})).status_code == 422
+        assert (await async_client.put(f"{API}/rates", json={"labour_eur_per_hour": "abc"})).status_code == 422
+
+
+class TestManualPrints:
+    async def test_costs_hand_calculated(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        body = await _manual_print(async_client)
+        assert body["filament_cost"] == "1.7000"
+        assert body["energy_cost"] == "0.0480"
+        assert body["machine_cost"] == "0.6000"
+        assert body["total_cost"] == "2.3480"
+        assert body["unallocated"] is True
+        assert body["is_expense"] is False
+
+    async def test_past_prints_keep_their_rates(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        before = await _manual_print(async_client)
+        await _set_rates(async_client, filament_eur_per_kg="40")
+        after = await _manual_print(async_client)
+        again = (await async_client.get(f"{API}/prints/{before['id']}")).json()
+        assert again["total_cost"] == "2.3480"
+        assert again["rate_set_id"] == before["rate_set_id"]
+        assert after["filament_cost"] == "3.4000"
+        assert after["rate_set_id"] != before["rate_set_id"]
+
+    async def test_failed_print_is_expense_and_cannot_be_allocated(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        failed = await _manual_print(async_client, status="failed")
+        assert failed["is_expense"] is True
+        assert failed["unallocated"] is False
+        product = await _product(async_client)
+        resp = await async_client.put(
+            f"{API}/prints/{failed['id']}/allocations", json=[{"product_id": product["id"], "good": 1}]
+        )
+        assert resp.status_code == 422
+
+    async def test_list_filters(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        done = await _manual_print(async_client)
+        failed = await _manual_print(async_client, status="failed")
+        cancelled = await _manual_print(async_client, status="cancelled")
+        ids = lambda resp: {p["id"] for p in resp.json()}  # noqa: E731
+        assert ids(await async_client.get(f"{API}/prints?expense=true")) == {failed["id"], cancelled["id"]}
+        assert ids(await async_client.get(f"{API}/prints?unallocated=true")) == {done["id"]}
+        assert ids(await async_client.get(f"{API}/prints?status=failed")) == {failed["id"]}
+
+    async def test_explicit_kg_price_and_measured_energy(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        body = await _manual_print(
+            async_client,
+            filaments=[{"grams": "100", "eur_per_kg": "30"}, {"grams": "10"}],
+            energy_kwh="0.5",
+            duration_minutes=60,
+        )
+        assert body["filament_cost"] == "3.2000"  # 3.00 + 0.20
+        assert body["energy_cost"] == "0.1000"
+        assert body["energy_measured"] is True
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            {"status": "stopped"},
+            {"duration_minutes": -1},
+            {"filaments": []},
+            {"filaments": [{"grams": "-5"}]},
+        ],
+    )
+    async def test_validation(self, async_client: AsyncClient, bad):
+        body = {"name": "x", "status": "completed", "started_at": T0.isoformat(), "duration_minutes": 1}
+        body["filaments"] = [{"grams": "1"}]
+        body.update(bad)
+        assert (await async_client.post(f"{API}/prints", json=body)).status_code == 422
+
+
+class TestImport:
+    async def test_imports_finished_prints_once(self, async_client: AsyncClient, db_session):
+        await _set_rates(async_client)
+        spool = Spool(material="PLA", color_name="Rojo", label_weight=1000, cost_per_kg=18.0)
+        db_session.add(spool)
+        await db_session.flush()
+        archive = PrintArchive(
+            filename="dragon.3mf",
+            file_path="archive/dragon.3mf",
+            file_size=1,
+            extra_data={"filament_slots": [{"slot_id": 1, "used_g": 60, "type": "PLA"}, {"slot_id": 2, "used_g": 40}]},
+        )
+        db_session.add(archive)
+        await db_session.flush()
+        entries = [
+            # Exact spool usage recorded for this run: 50 g at the spool's 18 EUR/kg.
+            PrintLogEntry(
+                archive_id=archive.id,
+                print_name="Dragón",
+                status="completed",
+                started_at=T0,
+                completed_at=T0 + timedelta(hours=2),
+                duration_seconds=7200,
+                filament_used_grams=50.0,
+            ),
+            # No usage rows: the 3MF slots scaled to the 50 g really used (30 + 20).
+            PrintLogEntry(
+                archive_id=archive.id,
+                print_name="Dragón",
+                status="failed",
+                started_at=T0 + timedelta(days=1),
+                duration_seconds=1800,
+                filament_used_grams=50.0,
+                energy_kwh=0.05,
+            ),
+            PrintLogEntry(
+                print_name="Cancelada", status="stopped", started_at=T0 + timedelta(days=2), duration_seconds=60
+            ),
+            PrintLogEntry(print_name="Saltada", status="skipped", started_at=T0 + timedelta(days=3)),
+            PrintLogEntry(print_name="En curso", status="printing", started_at=T0 + timedelta(days=4)),
+        ]
+        db_session.add_all(entries)
+        await db_session.flush()
+        db_session.add(
+            SpoolUsageHistory(
+                spool_id=spool.id,
+                archive_id=archive.id,
+                weight_used=50.0,
+                status="completed",
+                created_at=T0 + timedelta(hours=2, minutes=1),
+            )
+        )
+        await db_session.commit()
+
+        resp = await async_client.post(f"{API}/prints/import")
+        assert resp.status_code == 200, resp.text
+        result = resp.json()
+        assert result["imported"] == 3
+        by_status = {p["status"]: p for p in result["prints"]}
+        completed = by_status["completed"]
+        assert completed["filaments"][0]["spool_ref"] == spool.id
+        assert completed["filaments"][0]["eur_per_kg"] == "18.0000"
+        assert completed["filament_cost"] == "0.9000"
+        assert completed["filaments"][0]["color"] == "Rojo"
+        failed = by_status["failed"]
+        assert [f["grams"] for f in failed["filaments"]] == ["30.0000", "20.0000"]
+        assert failed["energy_measured"] is True
+        assert failed["energy_cost"] == "0.0100"
+        assert by_status["cancelled"]["name"] == "Cancelada"
+
+        again = (await async_client.post(f"{API}/prints/import")).json()
+        assert again["imported"] == 0
+
+    async def test_roll_price_wins_over_upstream_cost(self, async_client: AsyncClient, db_session):
+        await _set_rates(async_client)
+        spool = Spool(material="PETG", label_weight=1000, cost_per_kg=18.0)
+        db_session.add(spool)
+        await db_session.commit()
+        resp = await async_client.put(f"{API}/spool-prices/{spool.id}", json={"roll_price": "22,99"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["eur_per_kg"] == "22.9900"
+        assert resp.json()["source"] == "roll_price"
+        half = await async_client.put(f"{API}/spool-prices/{spool.id}", json={"roll_price": "15", "roll_grams": 500})
+        assert half.json()["eur_per_kg"] == "30.0000"
+        body = await _manual_print(async_client, filaments=[{"grams": "100", "spool_id": spool.id}])
+        assert body["filament_cost"] == "3.0000"
+        listed = (await async_client.get(f"{API}/spool-prices")).json()
+        assert any(s["spool_id"] == spool.id and s["roll_price"] == "15.0000" for s in listed)
+
+
+class TestProductsAndSplit:
+    async def test_mixed_plate_split_by_grams_and_product_cost(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        dragon = await _product(async_client, extras=[{"name": "Pintura", "unit_cost": "0.80"}])
+        keyring = await _product(async_client, name="Llavero", reference_grams="5", labour_minutes="2")
+        plate = await _manual_print(async_client, duration_minutes=120)  # total 2.3480
+
+        resp = await async_client.put(
+            f"{API}/prints/{plate['id']}/allocations",
+            json=[
+                {"product_id": dragon["id"], "good": 3, "rejected": 1},  # 4 x 20 g = 80
+                {"product_id": keyring["id"], "good": 4},  # 4 x 5 g = 20
+            ],
+        )
+        assert resp.status_code == 200, resp.text
+        allocations = {a["product_id"]: a for a in resp.json()["allocations"]}
+        assert allocations[dragon["id"]]["cost_share"] == "1.8784"  # 80 %
+        assert allocations[keyring["id"]]["cost_share"] == "0.4696"  # 20 %
+        assert allocations[dragon["id"]]["unit_cost"] == "0.6261"  # 1.8784 / 3 good
+        assert resp.json()["unallocated"] is False
+
+        detail = (await async_client.get(f"{API}/products/{dragon['id']}")).json()
+        cost = detail["cost"]
+        assert cost["good_pieces"] == 3 and cost["rejected_pieces"] == 1
+        assert cost["production_per_piece"] == "0.6261"
+        assert cost["labour_per_piece"] == "2.5000"  # 10 min at 15 EUR/h
+        assert cost["extras_per_piece"] == "0.8000"
+        assert cost["cost_per_piece"] == "3.9261"
+        assert cost["price"]["price"] == "9.90"  # 3.9261 x 2.5 = 9.815 -> next .90
+        assert cost["price"]["margin"] == "5.97"
+        assert detail["history"][0]["print_id"] == plate["id"]
+
+    async def test_grams_override_and_resplit(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        a = await _product(async_client, name="A")
+        b = await _product(async_client, name="B")
+        plate = await _manual_print(async_client)
+        resp = await async_client.put(
+            f"{API}/prints/{plate['id']}/allocations",
+            json=[
+                {"product_id": a["id"], "good": 1, "grams_override": "50"},
+                {"product_id": b["id"], "good": 1, "grams_override": "50"},
+            ],
+        )
+        shares = [D(x["cost_share"]) for x in resp.json()["allocations"]]
+        assert shares == [D("1.1740"), D("1.1740")]
+        assert sum(shares) == D(plate["total_cost"])
+        cleared = await async_client.put(f"{API}/prints/{plate['id']}/allocations", json=[])
+        assert cleared.json()["allocations"] == []
+        assert cleared.json()["unallocated"] is True
+
+    async def test_allocation_validation(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        product = await _product(async_client)
+        plate = await _manual_print(async_client)
+        url = f"{API}/prints/{plate['id']}/allocations"
+        assert (await async_client.put(url, json=[{"product_id": 999, "good": 1}])).status_code == 422
+        assert (await async_client.put(url, json=[{"product_id": product["id"], "good": 0}])).status_code == 422
+        dup = [{"product_id": product["id"], "good": 1}, {"product_id": product["id"], "good": 2}]
+        assert (await async_client.put(url, json=dup)).status_code == 422
+
+    async def test_cost_window_averages_recent_runs(self, async_client: AsyncClient):
+        await _set_rates(async_client, cost_window=2)
+        product = await _product(async_client, labour_minutes="0")
+        for day, minutes in enumerate([600, 120, 120]):  # oldest run is expensive
+            plate = await _manual_print(
+                async_client, started_at=(T0 + timedelta(days=day)).isoformat(), duration_minutes=minutes
+            )
+            await async_client.put(
+                f"{API}/prints/{plate['id']}/allocations", json=[{"product_id": product["id"], "good": 1}]
+            )
+        cost = (await async_client.get(f"{API}/products/{product['id']}")).json()["cost"]
+        assert cost["batches"] == 2
+        assert cost["production_per_piece"] == "2.3480"
+
+    async def test_manual_price_override_and_patch(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        product = await _product(async_client)
+        plate = await _manual_print(async_client)
+        await async_client.put(
+            f"{API}/prints/{plate['id']}/allocations", json=[{"product_id": product["id"], "good": 1}]
+        )
+        resp = await async_client.patch(
+            f"{API}/products/{product['id']}", json={"manual_price": "12", "multiplier": "3"}
+        )
+        assert resp.status_code == 200, resp.text
+        price = resp.json()["cost"]["price"]
+        assert price["price"] == "12.00"
+        assert price["is_override"] is True
+        cleared = await async_client.patch(f"{API}/products/{product['id']}", json={"manual_price": None})
+        assert cleared.json()["manual_price"] is None
+        assert cleared.json()["multiplier"] == "3.0000"
+
+    async def test_product_without_history_has_no_cost(self, async_client: AsyncClient):
+        product = await _product(async_client)
+        assert product["cost"]["cost_per_piece"] is None
+        assert product["cost"]["price"] is None
+
+    async def test_sku_unique_and_delete_rules(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        used = await _product(async_client, sku="DRG-01")
+        assert (await async_client.post(f"{API}/products", json={"name": "Otro", "sku": "DRG-01"})).status_code == 409
+        unused = await _product(async_client, name="Sin uso")
+        plate = await _manual_print(async_client)
+        await async_client.put(f"{API}/prints/{plate['id']}/allocations", json=[{"product_id": used["id"], "good": 1}])
+        assert (await async_client.delete(f"{API}/products/{used['id']}")).status_code == 204
+        assert (await async_client.delete(f"{API}/products/{unused['id']}")).status_code == 204
+        listed = (await async_client.get(f"{API}/products?include_inactive=true")).json()
+        assert [(p["name"], p["active"]) for p in listed] == [("Dragón", False)]
+
+    async def test_photo_upload(self, async_client: AsyncClient, tmp_path, monkeypatch):
+        from backend.app.business import api
+
+        monkeypatch.setattr(api, "_photo_dir", lambda: tmp_path)
+        product = await _product(async_client)
+        buf = io.BytesIO()
+        Image.new("RGB", (3000, 1500), "red").save(buf, format="PNG")
+        resp = await async_client.post(
+            f"{API}/products/{product['id']}/photo", files={"file": ("p.png", buf.getvalue(), "image/png")}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["has_photo"] is True
+        photo = await async_client.get(f"{API}/products/{product['id']}/photo")
+        assert photo.headers["content-type"] == "image/jpeg"
+        assert Image.open(io.BytesIO(photo.content)).size == (1600, 800)
+        bad = await async_client.post(
+            f"{API}/products/{product['id']}/photo", files={"file": ("x.png", b"not an image", "image/png")}
+        )
+        assert bad.status_code == 422
+
+
+class TestQuote:
+    async def test_hand_calculated_quote(self, async_client: AsyncClient):
+        await _set_rates(async_client)
+        resp = await async_client.post(
+            f"{API}/quote",
+            json={
+                "grams_per_plate": "85",
+                "print_minutes_per_plate": "120",
+                "pieces_per_plate": 4,
+                "quantity": 10,
+                "labour_minutes_per_piece": "10",
+                "extras_per_piece": "0,80",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["plates"] == 3
+        assert body["plate_total"] == "2.3480"
+        assert body["unit_cost"] == "3.8870"
+        assert body["unit_price"]["price"] == "9.90"
+        assert body["total_price"] == "99.00"
+
+    async def test_quote_validation(self, async_client: AsyncClient):
+        bad = {"grams_per_plate": "0", "print_minutes_per_plate": "1", "pieces_per_plate": 1, "quantity": 1}
+        assert (await async_client.post(f"{API}/quote", json=bad)).status_code == 422
+
+
+class TestAuth:
+    async def test_routes_need_admin_when_auth_enabled(self, async_client: AsyncClient):
+        await async_client.post(
+            "/api/v1/auth/setup",
+            json={
+                "auth_enabled": True,
+                "admin_username": "bizadmin",
+                "admin_password": "BizAdmin1!",
+            },  # pragma: allowlist secret
+        )
+        for method, path in [("get", "/rates"), ("get", "/products"), ("get", "/prints"), ("post", "/quote")]:
+            resp = await getattr(async_client, method)(f"{API}{path}")
+            assert resp.status_code == 401, path

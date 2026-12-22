@@ -1,0 +1,176 @@
+"""Tables of the business module. All names start with ``biz_``.
+
+Upstream rows are referenced by plain integer ids (no foreign keys), so the
+module never constrains or alters upstream tables. Money and quantities use
+the ``Money`` column type (exact Decimal, 4 decimal places).
+"""
+
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from backend.app.business.money import Money
+from backend.app.core.database import Base
+
+PRINT_STATUSES = ("completed", "failed", "cancelled")
+PRINT_SOURCES = ("bambuddy", "manual")
+
+
+class BizSchemaVersion(Base):
+    """Highest fork migration applied (see migrations.py)."""
+
+    __tablename__ = "biz_schema_version"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, default=0)
+    applied_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class BizRateSet(Base):
+    """One immutable version of the rates. Editing the rates adds a row."""
+
+    __tablename__ = "biz_rate_set"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    filament_eur_per_kg: Mapped[Decimal] = mapped_column(Money)
+    energy_eur_per_kwh: Mapped[Decimal] = mapped_column(Money)
+    printer_power_kw: Mapped[Decimal] = mapped_column(Money)
+    machine_eur_per_hour: Mapped[Decimal] = mapped_column(Money)
+    labour_eur_per_hour: Mapped[Decimal] = mapped_column(Money)
+    price_multiplier: Mapped[Decimal] = mapped_column(Money)
+    rounding_rule: Mapped[str] = mapped_column(String(20))
+    cost_window: Mapped[int] = mapped_column(Integer, default=5)
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class BizSpoolPrice(Base):
+    """What a roll cost in total (as paid, VAT included), per upstream spool."""
+
+    __tablename__ = "biz_spool_price"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    spool_id: Mapped[int] = mapped_column(Integer, unique=True, index=True)  # upstream spool.id
+    roll_price: Mapped[Decimal] = mapped_column(Money)
+    roll_grams: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class BizPrint(Base):
+    """A print (one plate), copied from Bambuddy's print log or entered by hand.
+
+    Costs are computed once, with the rate set in force, and kept: later rate
+    changes or upstream edits do not change past records.
+    """
+
+    __tablename__ = "biz_print"
+    __table_args__ = (UniqueConstraint("print_log_entry_id", name="uq_biz_print_log_entry"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(String(20))
+    print_log_entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # upstream print_log_entries.id
+    upstream_archive_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)  # upstream print_archives.id
+    name: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(20))
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    duration_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    total_grams: Mapped[Decimal] = mapped_column(Money)
+    energy_kwh: Mapped[Decimal] = mapped_column(Money)
+    energy_measured: Mapped[bool] = mapped_column(Boolean, default=False)
+    filament_cost: Mapped[Decimal] = mapped_column(Money)
+    energy_cost: Mapped[Decimal] = mapped_column(Money)
+    machine_cost: Mapped[Decimal] = mapped_column(Money)
+    total_cost: Mapped[Decimal] = mapped_column(Money)
+    rate_set_id: Mapped[int] = mapped_column(ForeignKey("biz_rate_set.id"))
+    thumbnail_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    filaments: Mapped[list["BizPrintFilament"]] = relationship(
+        back_populates="print", cascade="all, delete-orphan", lazy="selectin", order_by="BizPrintFilament.id"
+    )
+    allocations: Mapped[list["BizAllocation"]] = relationship(
+        back_populates="print", cascade="all, delete-orphan", lazy="selectin", order_by="BizAllocation.id"
+    )
+
+    @property
+    def is_expense(self) -> bool:
+        """Failed and cancelled prints are a general expense, not product cost."""
+        return self.status != "completed"
+
+
+class BizPrintFilament(Base):
+    __tablename__ = "biz_print_filament"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    print_id: Mapped[int] = mapped_column(ForeignKey("biz_print.id", ondelete="CASCADE"), index=True)
+    material: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    color: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    spool_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)  # upstream spool.id
+    grams: Mapped[Decimal] = mapped_column(Money)
+    eur_per_kg: Mapped[Decimal] = mapped_column(Money)
+    cost: Mapped[Decimal] = mapped_column(Money)
+
+    print: Mapped[BizPrint] = relationship(back_populates="filaments")
+
+
+class BizProduct(Base):
+    """A figurine in the catalogue."""
+
+    __tablename__ = "biz_product"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    sku: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    photo_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    reference_grams: Mapped[Decimal | None] = mapped_column(Money, nullable=True)  # per piece
+    labour_minutes: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))  # per piece
+    multiplier: Mapped[Decimal | None] = mapped_column(Money, nullable=True)  # None: rate default
+    rounding_rule: Mapped[str | None] = mapped_column(String(20), nullable=True)  # None: rate default
+    manual_price: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+    extras: Mapped[list["BizProductExtra"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan", lazy="selectin", order_by="BizProductExtra.id"
+    )
+
+    @property
+    def extras_cost(self) -> Decimal:
+        return sum((e.unit_cost for e in self.extras), Decimal(0))
+
+
+class BizProductExtra(Base):
+    """Per-piece extra: paint, keyring, packaging..."""
+
+    __tablename__ = "biz_product_extra"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("biz_product.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    unit_cost: Mapped[Decimal] = mapped_column(Money)
+
+    product: Mapped[BizProduct] = relationship(back_populates="extras")
+
+
+class BizAllocation(Base):
+    """Part of a completed print assigned to a product."""
+
+    __tablename__ = "biz_allocation"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    print_id: Mapped[int] = mapped_column(ForeignKey("biz_print.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("biz_product.id"), index=True)
+    good: Mapped[int] = mapped_column(Integer, default=0)
+    rejected: Mapped[int] = mapped_column(Integer, default=0)
+    grams_override: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    grams: Mapped[Decimal] = mapped_column(Money)  # weight used for the split
+    cost_share: Mapped[Decimal] = mapped_column(Money)  # part of the print's total cost
+    unit_cost: Mapped[Decimal | None] = mapped_column(Money, nullable=True)  # cost_share / good
+
+    print: Mapped[BizPrint] = relationship(back_populates="allocations")
+    product: Mapped[BizProduct] = relationship(lazy="selectin")

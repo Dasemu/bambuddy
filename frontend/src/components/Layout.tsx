@@ -40,6 +40,7 @@ import {
   SIDEBAR_LAYOUT_CHANGED_EVENT,
 } from '../utils/sidebarLayout';
 import { ScrollableModalOverlay } from './ScrollableModalOverlay';
+import { businessNavItems } from '../business/nav'; // fork: business module
 
 
 interface NavItem {
@@ -61,6 +62,7 @@ export const defaultNavItems: NavItem[] = [
   { id: 'profiles', to: '/profiles', icon: Cloud, labelKey: 'nav.profiles' },
   { id: 'maintenance', to: '/maintenance', icon: Wrench, labelKey: 'nav.maintenance' },
   { id: 'stats', to: '/stats', icon: BarChart3, labelKey: 'nav.stats' },
+  ...businessNavItems, // fork: business module
   // Opt-in feature: gated in isHidden() on the billing_enabled setting, so the
   // entry stays out of the sidebar entirely until an admin turns billing on.
   { id: 'finance', to: '/finance', icon: Receipt, labelKey: 'nav.finance' },

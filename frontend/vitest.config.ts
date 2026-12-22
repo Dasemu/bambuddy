@@ -14,7 +14,7 @@ export default defineConfig({
         url: 'http://localhost:3000',
       },
     },
-    setupFiles: ['./src/__tests__/setup.ts'],
+    setupFiles: ['./src/__tests__/setup.ts', './src/business/testing/hideFromUpstreamTests.ts'], // fork: business module
     testTimeout: 10000,
     // Console output only from failing tests (Docker, test_frontend.sh and
     // plain runs alike); pass --silent=false to see a passing test's logs.
