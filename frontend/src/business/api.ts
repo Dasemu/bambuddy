@@ -153,6 +153,7 @@ export interface Product {
   active: boolean;
   extras: Extra[];
   cost: ProductCost;
+  stock: number;
 }
 
 export interface ProductHistoryItem {
@@ -211,6 +212,78 @@ export interface PrintFilter {
   status?: PrintStatus;
   unallocated?: boolean;
   expense?: boolean;
+}
+
+export interface Channel {
+  id: number;
+  name: string;
+  fee_pct: Dec;
+  fee_fixed: Dec;
+  active: boolean;
+}
+export type ChannelIn = Omit<Channel, 'id'>;
+
+export interface Sale {
+  id: number;
+  product_id: number;
+  product_name: string;
+  channel_id: number;
+  channel_name: string;
+  sold_at: string;
+  quantity: number;
+  unit_price: Dec;
+  unit_cost: Dec | null;
+  revenue: Dec;
+  cost: Dec | null;
+  fee: Dec;
+  profit: Dec | null;
+  margin_pct: Dec | null;
+  rate_set_id: number;
+  notes: string | null;
+}
+
+export interface SaleIn {
+  product_id: number;
+  quantity: number;
+  sold_at: string;
+  channel_id?: number | null;
+  unit_price?: Dec | null;
+  notes?: string | null;
+}
+
+export interface StockLine {
+  product_id: number;
+  product_name: string;
+  sku: string | null;
+  active: boolean;
+  produced: number;
+  sold: number;
+  adjusted: number;
+  on_hand: number;
+  unit_cost: Dec | null;
+  value: Dec | null;
+}
+
+export type MovementKind = 'production' | 'sale' | 'adjustment';
+
+export interface Movement {
+  id: number;
+  product_id: number;
+  kind: MovementKind;
+  quantity: number;
+  occurred_at: string;
+  print_id: number | null;
+  sale_id: number | null;
+  notes: string | null;
+}
+
+export interface SavedQuote {
+  id: number;
+  name: string;
+  created_at: string | null;
+  input: QuoteIn;
+  result: QuoteOut;
+  notes: string | null;
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -279,4 +352,21 @@ export const businessApi = {
   photoUrl: (id: number, bust: string | number = '') => `${BASE}/products/${id}/photo${bust ? `?v=${bust}` : ''}`,
 
   quote: (data: QuoteIn) => call<QuoteOut>('/quote', json('POST', data)),
+  getQuotes: () => call<SavedQuote[]>('/quotes'),
+  saveQuote: (name: string, input: QuoteIn) => call<SavedQuote>('/quotes', json('POST', { name, input })),
+  deleteQuote: (id: number) => call<void>(`/quotes/${id}`, { method: 'DELETE' }),
+
+  getChannels: () => call<Channel[]>('/channels'),
+  createChannel: (data: ChannelIn) => call<Channel>('/channels', json('POST', data)),
+  updateChannel: (id: number, data: Partial<ChannelIn>) => call<Channel>(`/channels/${id}`, json('PATCH', data)),
+
+  getSales: () => call<Sale[]>('/sales'),
+  createSale: (data: SaleIn) => call<Sale>('/sales', json('POST', data)),
+  deleteSale: (id: number) => call<void>(`/sales/${id}`, { method: 'DELETE' }),
+
+  getStock: () => call<StockLine[]>('/stock'),
+  getMovements: (productId: number) => call<Movement[]>(`/stock/movements?product_id=${productId}`),
+  addAdjustment: (productId: number, quantity: number, notes: string | null) =>
+    call<Movement>('/stock/adjustments', json('POST', { product_id: productId, quantity, notes })),
+  deleteAdjustment: (id: number) => call<void>(`/stock/adjustments/${id}`, { method: 'DELETE' }),
 };

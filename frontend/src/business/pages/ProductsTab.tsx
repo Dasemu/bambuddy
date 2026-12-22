@@ -58,7 +58,9 @@ function ProductCard({ product, onOpen }: { product: Product; onOpen: () => void
           <div className="font-medium text-white truncate">{product.name}</div>
           {!product.active && <span className="text-xs text-bambu-gray">{t('products.inactive')}</span>}
         </div>
-        {product.sku && <div className="text-xs text-bambu-gray">{product.sku}</div>}
+        <div className="text-xs text-bambu-gray">
+          {[product.sku, `${t('products.stockLabel')}: ${product.stock}`].filter(Boolean).join(' · ')}
+        </div>
         {product.cost.cost_per_piece === null ? (
           <div className="text-bambu-gray mt-1">{t('products.noCost')}</div>
         ) : (

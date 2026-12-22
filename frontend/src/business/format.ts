@@ -65,3 +65,10 @@ export function decimalToInput(value: string | null | undefined): string {
   const trimmed = frac.replace(/0+$/, '');
   return trimmed ? `${int},${trimmed}` : int;
 }
+
+/** Local "now" as the value of a datetime-local field. */
+export function nowLocal(): string {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
