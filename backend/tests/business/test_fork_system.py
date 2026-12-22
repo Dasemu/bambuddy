@@ -133,3 +133,107 @@ class TestDeployHelpers:
         assert status["status"]["state"] == "success"
         assert status["log_tail"].splitlines()[-1] == "line 499"
         assert len(status["log_tail"].splitlines()) == deploy.LOG_TAIL_LINES
+
+
+class TestWindowsInstaller:
+    """The fork's Windows installer: no git checkout, updates via a scheduled task."""
+
+    @pytest.fixture
+    def windows(self, monkeypatch, tmp_path):
+        from backend.app.business import config
+
+        monkeypatch.setattr(config.sys, "platform", "win32")
+        monkeypatch.setattr(config.app_settings, "app_dir", tmp_path / "app")
+        monkeypatch.delenv("FORK_BLOCK_UPSTREAM_UPDATER", raising=False)
+        calls: list[list[str]] = []
+
+        class Done:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            return Done()
+
+        monkeypatch.setattr(deploy.subprocess, "run", fake_run)
+        return calls
+
+    def test_detects_installer_layout(self, windows, tmp_path):
+        from backend.app.business import config
+
+        assert config.is_windows_installer_install()
+        (tmp_path / "app" / ".git").mkdir(parents=True)
+        assert not config.is_windows_installer_install()
+
+    def test_blocks_upstream_updater_by_default(self, windows, monkeypatch):
+        from backend.app.business import config
+
+        assert config.block_upstream_updater()
+        monkeypatch.setenv("FORK_BLOCK_UPSTREAM_UPDATER", "false")
+        assert not config.block_upstream_updater()
+
+    def test_linux_default_unchanged(self, monkeypatch):
+        from backend.app.business import config
+
+        monkeypatch.delenv("FORK_BLOCK_UPSTREAM_UPDATER", raising=False)
+        monkeypatch.setattr(config.sys, "platform", "linux")
+        assert not config.block_upstream_updater()
+
+    def test_request_creates_directory_and_starts_task(self, windows, tmp_path, monkeypatch):
+        monkeypatch.setenv("FORK_GITHUB_REPO", "someone/bambuddy")
+        directory = tmp_path / "fork-deploy"
+        request = deploy.request_deploy("main", "admin", base=directory)
+
+        assert request["ref"] == "main"
+        assert json.loads((directory / deploy.REQUEST_FILE).read_text())["requested_by"] == "admin"
+        [command] = windows
+        assert command[command.index("-File") + 1].endswith("start-update.ps1")
+        assert command[command.index("-DeployDir") + 1] == str(directory)
+        assert command[command.index("-Repo") + 1] == "someone/bambuddy"
+
+    def test_failed_launch_removes_request(self, windows, tmp_path, monkeypatch):
+        class Failed:
+            returncode = 1
+            stdout = ""
+            stderr = "Access is denied."
+
+        monkeypatch.setattr(deploy.subprocess, "run", lambda command, **kwargs: Failed())
+        with pytest.raises(deploy.DeployError, match="Access is denied"):
+            deploy.request_deploy("main", None, base=tmp_path)
+        assert not (tmp_path / deploy.REQUEST_FILE).exists()
+
+    def test_stale_request_does_not_block(self, windows, tmp_path):
+        import os
+        import time
+
+        stale = tmp_path / deploy.REQUEST_FILE
+        stale.write_text("{}")
+        old = time.time() - deploy.STALE_REQUEST_SECONDS - 60
+        os.utime(stale, (old, old))
+        deploy.request_deploy("main", None, base=tmp_path)
+        assert len(windows) == 1
+
+    def test_fresh_request_still_blocks(self, windows, tmp_path):
+        (tmp_path / deploy.REQUEST_FILE).write_text("{}")
+        with pytest.raises(deploy.DeployError, match="pending"):
+            deploy.request_deploy("main", None, base=tmp_path)
+
+    def test_status_reports_platform_and_build(self, windows, tmp_path, monkeypatch):
+        info = tmp_path / "build_info.json"
+        info.write_bytes(b'\xef\xbb\xbf{"tag": "fork-1.4.0-1", "commit": "abc"}')
+        monkeypatch.setattr(deploy, "BUILD_INFO_FILE", info)
+        (tmp_path / deploy.STATUS_FILE).write_bytes(b'\xef\xbb\xbf{"state": "success"}')
+
+        status = deploy.deploy_status(base=tmp_path / "absent")
+        assert status["configured"] is True
+        assert status["platform"] == "windows"
+        assert status["installed"]["tag"] == "fork-1.4.0-1"
+
+        status = deploy.deploy_status(base=tmp_path)
+        assert status["status"]["state"] == "success"
+
+    def test_linux_status_has_no_build(self, tmp_path):
+        status = deploy.deploy_status(base=tmp_path)
+        assert status["platform"] == "linux"
+        assert status["installed"] is None
