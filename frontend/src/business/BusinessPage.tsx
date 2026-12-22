@@ -23,6 +23,11 @@ const TABS: { path: string; icon: LucideIcon; label: string }[] = [
   { path: 'rates', icon: SlidersHorizontal, label: 'tabs.rates' },
 ];
 
+// Absolute links: under the "business/*" splat route, relative ones resolve
+// against the current tab (/business/dashboard/products) and the catch-all
+// redirect then appends "dashboard" for ever.
+const BASE = '/business';
+
 /** The business module: /business/<tab>. Admin only, like its API. */
 export function BusinessPage() {
   const { t } = useTranslation(BUSINESS_NS);
@@ -37,7 +42,7 @@ export function BusinessPage() {
         {TABS.map(({ path, icon: Icon, label }) => (
           <NavLink
             key={path}
-            to={path}
+            to={`${BASE}/${path}`}
             className={({ isActive }) =>
               `flex items-center gap-2 px-3 py-2 text-sm whitespace-nowrap border-b-2 -mb-px ${
                 isActive ? 'border-bambu-green text-white' : 'border-transparent text-bambu-gray hover:text-white'
@@ -50,7 +55,7 @@ export function BusinessPage() {
         ))}
       </nav>
       <Routes>
-        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route index element={<Navigate to={`${BASE}/dashboard`} replace />} />
         <Route path="dashboard" element={<DashboardTab />} />
         <Route path="products" element={<ProductsTab />} />
         <Route path="prints" element={<PrintsTab />} />
@@ -59,7 +64,7 @@ export function BusinessPage() {
         <Route path="quote" element={<QuoteTab />} />
         <Route path="rolls" element={<RollsTab />} />
         <Route path="rates" element={<RatesTab />} />
-        <Route path="*" element={<Navigate to="dashboard" replace />} />
+        <Route path="*" element={<Navigate to={`${BASE}/dashboard`} replace />} />
       </Routes>
     </div>
   );

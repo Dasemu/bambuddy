@@ -62,12 +62,15 @@ newer installer over the old one; the data is kept.
 
 ### Making a release
 
-On GitHub: **Actions → Fork Windows installer → Run workflow**, branch
-`main`, tag `fork-<APP_VERSION>-<n>` (for example `fork-1.4.0-1`). The run
-builds on GitHub's Windows runner, tags the commit it built and publishes the
-release with the installer and its `.sha256` (about 15 minutes). Pushing a
-`fork-*` tag, or publishing a release with a new `fork-*` tag in the web UI,
-does the same.
+Every push to `main` publishes one: merges, the weekly upstream sync and
+direct pushes alike. The workflow builds on GitHub's Windows runner (about 15
+minutes), tags the commit `fork-<APP_VERSION>-<n>` with the next free `n`
+(for example `fork-1.4.0-2`) and publishes the release with the installer and
+its `.sha256`. Runs on `main` go one at a time, so numbers never clash.
+
+To release a specific tag by hand: **Actions → Fork Windows installer → Run
+workflow** with that tag, push a `fork-*` tag, or publish a release with a new
+`fork-*` tag in the web UI.
 
 A tag with `-test` or `-rc` in it is published as a prerelease, which the
 button ignores (install it by hand to try it). A run with no tag only uploads

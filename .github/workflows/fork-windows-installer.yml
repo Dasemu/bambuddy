@@ -7,7 +7,9 @@
 # fork-1.4.0-1. A tag with -test or -rc in it makes a prerelease, which the
 # update button ignores (it installs the latest full release).
 #
-# Two ways to release:
+# Every push to main publishes a release, tagged fork-<APP_VERSION>-<n> with
+# the next free n (merges, the weekly upstream sync, direct pushes alike).
+# Other ways to release:
 #   - Actions > Fork Windows installer > Run workflow, with the new tag: the
 #     run tags the commit it built and publishes the release.
 #   - Push a fork-* tag, or publish a release with a new fork-* tag in the web
@@ -22,6 +24,8 @@ name: Fork Windows installer
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'fork-*'
   release:
@@ -37,6 +41,7 @@ permissions:
   contents: write
 
 concurrency:
+  # One run at a time on main, so two pushes never pick the same number.
   group: fork-windows-installer-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
@@ -63,9 +68,22 @@ jobs:
         shell: pwsh
         env:
           INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $publish = 'false'
-          if ($env:INPUT_TAG) {
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main') {
+            $line = Select-String -Path backend/app/core/config.py -Pattern '^APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+            if (-not $line) { throw 'APP_VERSION not found in backend/app/core/config.py' }
+            $version = $line.Matches[0].Groups[1].Value
+            $tags = @(gh api "repos/$($env:GITHUB_REPOSITORY)/tags?per_page=100" --paginate --jq '.[].name')
+            if ($LASTEXITCODE -ne 0) { throw 'could not list tags' }
+            $pattern = '^fork-' + [regex]::Escape($version) + '-(\d+)$'
+            $numbers = @($tags | ForEach-Object { if ($_ -match $pattern) { [int]$Matches[1] } })
+            $next = 1
+            if ($numbers.Count -gt 0) { $next = ($numbers | Measure-Object -Maximum).Maximum + 1 }
+            $tag = "fork-$version-$next"
+            $publish = 'true'
+          } elseif ($env:INPUT_TAG) {
             $tag = $env:INPUT_TAG.Trim()
             $publish = 'true'
           } elseif ($env:GITHUB_REF_TYPE -eq 'tag') {
