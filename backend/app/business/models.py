@@ -16,6 +16,7 @@ from backend.app.core.database import Base
 
 PRINT_STATUSES = ("completed", "failed", "cancelled")
 PRINT_SOURCES = ("bambuddy", "manual")
+MOVEMENT_KINDS = ("production", "sale", "adjustment")
 
 
 class BizSchemaVersion(Base):
@@ -174,3 +175,82 @@ class BizAllocation(Base):
 
     print: Mapped[BizPrint] = relationship(back_populates="allocations")
     product: Mapped[BizProduct] = relationship(lazy="selectin")
+
+
+class BizChannel(Base):
+    """Where a sale is made. Fees are ready for online sales; physical sales have none."""
+
+    __tablename__ = "biz_channel"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    fee_pct: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))  # percent of the sale
+    fee_fixed: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))  # per sale
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class BizSale(Base):
+    """One sale line. Price, cost and fee are frozen when it is recorded."""
+
+    __tablename__ = "biz_sale"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("biz_product.id"), index=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("biz_channel.id"), index=True)
+    sold_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_price: Mapped[Decimal] = mapped_column(Money)
+    unit_cost: Mapped[Decimal | None] = mapped_column(Money, nullable=True)  # product cost when sold
+    revenue: Mapped[Decimal] = mapped_column(Money)
+    cost: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    fee: Mapped[Decimal] = mapped_column(Money)
+    profit: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    rate_set_id: Mapped[int] = mapped_column(ForeignKey("biz_rate_set.id"))
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    product: Mapped[BizProduct] = relationship(lazy="selectin")
+    channel: Mapped[BizChannel] = relationship(lazy="selectin")
+
+
+class BizStockMovement(Base):
+    """A change in stock. Stock on hand is the sum of quantities.
+
+    production: good pieces of a completed print (kept in step with its split);
+    sale: minus the quantity sold; adjustment: counted by hand, either sign.
+    """
+
+    __tablename__ = "biz_stock_movement"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("biz_product.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    quantity: Mapped[int] = mapped_column(Integer)  # signed
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    print_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_print.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    sale_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_sale.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class BizQuote(Base):
+    """A saved quote from the calculator, with its rates and results frozen."""
+
+    __tablename__ = "biz_quote"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    rate_set_id: Mapped[int] = mapped_column(ForeignKey("biz_rate_set.id"))
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_cost: Mapped[Decimal] = mapped_column(Money)
+    unit_price: Mapped[Decimal] = mapped_column(Money)
+    total_price: Mapped[Decimal] = mapped_column(Money)
+    input_json: Mapped[str] = mapped_column(Text)  # QuoteIn as sent
+    result_json: Mapped[str] = mapped_column(Text)  # QuoteOut as computed
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -250,6 +250,7 @@ class ProductOut(BaseModel):
     active: bool
     extras: list[ExtraOut]
     cost: ProductCostOut
+    stock: int
 
 
 class ProductHistoryItem(BaseModel):
@@ -289,3 +290,105 @@ class QuoteOut(BaseModel):
     unit_price: PriceOut
     total_cost: Cents
     total_price: Cents
+
+
+class ChannelIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    fee_pct: Amount = Field(default=Decimal(0), ge=0, le=100)
+    fee_fixed: Amount = Field(default=Decimal(0), ge=0)
+    active: bool = True
+
+
+class ChannelUpdate(IgnoresNullForRequiredColumns):
+    __orm_table__ = "biz_channel"
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    fee_pct: OptionalAmount = Field(default=None, ge=0, le=100)
+    fee_fixed: OptionalAmount = Field(default=None, ge=0)
+    active: bool | None = None
+
+
+class ChannelOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    fee_pct: Amount
+    fee_fixed: Amount
+    active: bool
+
+
+class SaleIn(BaseModel):
+    product_id: int
+    quantity: int = Field(ge=1, le=100_000)
+    sold_at: datetime
+    channel_id: int | None = None  # None: the default channel
+    unit_price: OptionalAmount = Field(default=None, ge=0)  # None: the product's current price
+    notes: str | None = None
+
+
+class SaleOut(BaseModel):
+    id: int
+    product_id: int
+    product_name: str
+    channel_id: int
+    channel_name: str
+    sold_at: datetime
+    quantity: int
+    unit_price: Amount
+    unit_cost: OptionalAmount
+    revenue: Cents
+    cost: OptionalAmount
+    fee: Cents
+    profit: OptionalAmount
+    margin_pct: OptionalPct
+    rate_set_id: int
+    notes: str | None
+
+
+class AdjustmentIn(BaseModel):
+    product_id: int
+    quantity: int = Field(ge=-100_000, le=100_000)  # signed: + found, - lost or given away
+    occurred_at: datetime | None = None
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class MovementOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    product_id: int
+    kind: str
+    quantity: int
+    occurred_at: datetime
+    print_id: int | None
+    sale_id: int | None
+    notes: str | None
+
+
+class StockOut(BaseModel):
+    product_id: int
+    product_name: str
+    sku: str | None
+    active: bool
+    produced: int
+    sold: int
+    adjusted: int
+    on_hand: int
+    unit_cost: OptionalAmount
+    value: OptionalAmount  # on_hand x unit cost, when both are known and stock is positive
+
+
+class SavedQuoteIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    input: QuoteIn
+    notes: str | None = None
+
+
+class SavedQuoteOut(BaseModel):
+    id: int
+    name: str
+    created_at: datetime | None
+    input: QuoteIn
+    result: QuoteOut
+    notes: str | None

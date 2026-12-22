@@ -233,3 +233,32 @@ def quote(q: QuoteInput, rates: Rates) -> QuoteResult:
         total_cost=quantize_cents(unit * q.quantity),
         total_price=quantize_cents(priced.price * q.quantity),
     )
+
+
+@dataclass(frozen=True)
+class SaleAmounts:
+    revenue: Decimal  # quantity x unit price, to the cent
+    cost: Decimal | None  # quantity x frozen unit cost; None when the product had no cost yet
+    fee: Decimal  # channel fee: revenue x pct / 100 + fixed per sale, to the cent
+    profit: Decimal | None  # revenue - fee - cost, to the cent
+    margin_pct: Decimal | None  # profit / revenue x 100, one decimal
+
+
+def sale_amounts(
+    quantity: int,
+    unit_price: Decimal,
+    unit_cost: Decimal | None,
+    fee_pct: Decimal = ZERO,
+    fee_fixed: Decimal = ZERO,
+) -> SaleAmounts:
+    """Amounts of one sale line. Physical sales have no fee (both rates zero)."""
+    if quantity <= 0:
+        raise ValueError("quantity must be positive")
+    if unit_price < 0 or fee_pct < 0 or fee_fixed < 0 or (unit_cost is not None and unit_cost < 0):
+        raise ValueError("amounts cannot be negative")
+    revenue = quantize_cents(unit_price * quantity)
+    fee = quantize_cents(revenue * fee_pct / 100 + fee_fixed)
+    cost = quantize_unit(unit_cost * quantity) if unit_cost is not None else None
+    profit = quantize_cents(revenue - fee - cost) if cost is not None else None
+    margin_pct = None if profit is None or revenue == 0 else (profit / revenue * 100).quantize(Decimal("0.1"))
+    return SaleAmounts(revenue=revenue, cost=cost, fee=fee, profit=profit, margin_pct=margin_pct)

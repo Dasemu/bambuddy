@@ -266,3 +266,54 @@ class TestQuote:
     def test_quote_rejects_non_positive(self, pieces, qty):
         with pytest.raises(ValueError):
             c.quote(c.QuoteInput(D("1"), None, 1, pieces, qty, D("0"), D("0")), RATES)
+
+
+class TestSaleAmounts:
+    def test_physical_sale_without_fee(self):
+        # 3 x 7.90 = 23.70; cost 3 x 3.087 = 9.261; profit 23.70 - 9.261 = 14.439 -> 14.44
+        r = c.sale_amounts(3, D("7.90"), D("3.087"))
+        assert (r.revenue, r.cost, r.fee, r.profit) == (D("23.70"), D("9.2610"), D("0.00"), D("14.44"))
+        assert r.margin_pct == D("60.9")  # 14.44 / 23.70 = 60.93 %
+
+    def test_percentage_and_fixed_fee(self):
+        # 2 x 9.90 = 19.80; fee 10 % = 1.98 + 0.35 = 2.33; cost 6.174; profit 11.296 -> 11.30
+        r = c.sale_amounts(2, D("9.90"), D("3.087"), D("10"), D("0.35"))
+        assert (r.revenue, r.fee, r.profit) == (D("19.80"), D("2.33"), D("11.30"))
+
+    def test_fee_rounds_half_up_to_the_cent(self):
+        # 1 x 4.95 x 2.9 % = 0.14355 -> 0.14
+        assert c.sale_amounts(1, D("4.95"), None, D("2.9")).fee == D("0.14")
+        # 1 x 5.00 x 2.5 % = 0.125 -> 0.13
+        assert c.sale_amounts(1, D("5.00"), None, D("2.5")).fee == D("0.13")
+
+    def test_unknown_cost_gives_no_profit(self):
+        r = c.sale_amounts(1, D("5"), None)
+        assert r.cost is None and r.profit is None and r.margin_pct is None
+        assert r.revenue == D("5.00")
+
+    def test_free_sale_and_loss(self):
+        r = c.sale_amounts(1, D("0"), D("2"))
+        assert (r.revenue, r.profit, r.margin_pct) == (D("0.00"), D("-2.00"), None)
+        loss = c.sale_amounts(2, D("1.50"), D("2"))
+        assert loss.profit == D("-1.00") and loss.margin_pct == D("-33.3")
+
+    @pytest.mark.parametrize(
+        "args",
+        [(0, D("1"), None), (-1, D("1"), None), (1, D("-1"), None), (1, D("1"), D("-1")), (1, D("1"), None, D("-1"))],
+    )
+    def test_rejects_bad_input(self, args):
+        with pytest.raises(ValueError):
+            c.sale_amounts(*args)
+
+    def test_random_sales_add_up(self):
+        rng = random.Random(20261222)
+        for _ in range(2000):
+            qty = rng.randint(1, 50)
+            price = D(rng.randint(0, 5000)) / 100
+            cost = D(rng.randint(0, 50000)) / 10000
+            pct = D(rng.randint(0, 300)) / 10
+            fixed = D(rng.randint(0, 100)) / 100
+            r = c.sale_amounts(qty, price, cost, pct, fixed)
+            assert r.revenue == quantize_cents(price * qty)
+            assert r.fee >= 0 and r.fee == r.fee.quantize(D("0.01"))
+            assert abs(r.revenue - r.fee - r.cost - r.profit) <= D("0.005")
