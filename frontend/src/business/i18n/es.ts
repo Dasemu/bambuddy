@@ -276,6 +276,21 @@ const es = {
       stock: 'Stock',
     },
   },
+  deploy: {
+    title: 'Actualizar el servidor',
+    help: 'Instala la última versión de tu fork (rama main): copia de seguridad, actualización y reinicio. Si algo falla, vuelve sola a la versión anterior. Tarda unos minutos y la aplicación se reinicia.',
+    notConfigured: 'Este servidor no tiene instalado el sistema de actualización del fork (deploy/fork/install.sh).',
+    button: 'Actualizar ahora',
+    confirm: '¿Actualizar el servidor a la última versión? Bambuddy se reiniciará.',
+    pending: 'Actualización pedida; empezará en unos segundos.',
+    last: 'Última: {{message}}',
+    state: {
+      running: 'En curso',
+      success: 'Correcta',
+      failed: 'Fallida (se volvió a la versión anterior)',
+    },
+    log: 'Registro',
+  },
 };
 
 export default es;

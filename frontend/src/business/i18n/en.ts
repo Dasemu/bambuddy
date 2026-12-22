@@ -246,6 +246,17 @@ const en = {
     style: { excel: 'Excel (Spain)', standard: 'Standard' },
     datasets: { monthly: 'Monthly summary', prints: 'Prints', sales: 'Sales', products: 'Products', stock: 'Stock' },
   },
+  deploy: {
+    title: 'Update the server',
+    help: 'Installs the latest version of your fork (main branch): backup, update and restart. If anything fails it goes back to the previous version by itself. Takes a few minutes and restarts the app.',
+    notConfigured: 'This server does not have the fork’s update system installed (deploy/fork/install.sh).',
+    button: 'Update now',
+    confirm: 'Update the server to the latest version? Bambuddy will restart.',
+    pending: 'Update requested; it starts in a few seconds.',
+    last: 'Last: {{message}}',
+    state: { running: 'Running', success: 'Succeeded', failed: 'Failed (went back to the previous version)' },
+    log: 'Log',
+  },
 };
 
 export default en;

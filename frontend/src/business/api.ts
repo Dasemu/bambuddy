@@ -326,6 +326,20 @@ export interface Dashboard {
 export type ExportDataset = 'monthly' | 'prints' | 'sales' | 'products' | 'stock';
 export const EXPORT_DATASETS: ExportDataset[] = ['monthly', 'prints', 'sales', 'products', 'stock'];
 
+export interface DeployStatus {
+  configured: boolean;
+  pending: { ref: string; requested_by?: string; requested_at?: string } | null;
+  status: {
+    state: 'running' | 'success' | 'failed';
+    message: string;
+    ref: string;
+    started_at: string;
+    finished_at: string | null;
+    commit: string;
+  } | null;
+  log_tail: string[] | string | null;
+}
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
   if (init.body && !(init.body instanceof FormData)) headers['Content-Type'] = 'application/json';
@@ -422,6 +436,8 @@ export const businessApi = {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
+  getDeployStatus: () => call<DeployStatus>('/system/deploy'),
+  requestDeploy: (ref: string) => call<{ accepted: boolean }>('/system/deploy', json('POST', { ref })),
   getStock: () => call<StockLine[]>('/stock'),
   getMovements: (productId: number) => call<Movement[]>(`/stock/movements?product_id=${productId}`),
   addAdjustment: (productId: number, quantity: number, notes: string | null) =>

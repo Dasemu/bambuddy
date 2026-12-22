@@ -1,5 +1,26 @@
 # Installing the fork (native, systemd, LXC)
 
+## Checklist
+
+What the person with the server and the printer does, in order:
+
+1. Create an LXC (Proxmox or similar): Debian 12 or 13, unprivileged, 2 GB
+   RAM, 2 cores, 16 GB disk, a fixed IP on the printer's LAN. It needs
+   outbound internet to github.com, pypi.org, registry.npmjs.org,
+   deb.nodesource.com and cdn.sheetjs.com (the frontend build fetches one
+   package from there).
+2. In the LXC, as root, run the three install commands below (about
+   10–15 minutes).
+3. Open `http://<lxc-ip>:8000`, enable authentication and create the admin.
+4. Prepare the P1S (LAN Only, Developer Mode, access code, serial, fixed IP,
+   SD card, "Store sent files on external storage") and add it in Bambuddy.
+5. Print something small, then in Negocio → Impresiones press "Importar de
+   Bambuddy": the print must appear with its grams and cost.
+6. In Negocio → Rollos enter the price of each roll, and check the rates in
+   Negocio → Tarifas.
+7. Back up the container (for example a Proxmox scheduled backup) so that
+   `/var/backups/bambuddy` also lives outside it.
+
 No Docker. Tested target: an unprivileged LXC with **Debian 13**; Debian 12,
 Ubuntu 22.04 and Ubuntu 24.04 are accepted too. Debian 11 is not: its Python
 3.9 is older than the 3.11 Bambuddy needs.
@@ -46,14 +67,23 @@ your LAN or reverse proxy; nothing has to be exposed to the internet.
 
 ## Deploying a new version
 
-- From the app: `POST /api/v1/business/system/deploy` with
-  `{"ref": "main"}` (admin, authentication on). `GET` on the same path shows
-  the status and the last log. A button follows in phase 2.
+- From the app: Negocio → Tarifas → "Actualizar el servidor" (deploys
+  `main`). Same as `POST /api/v1/business/system/deploy` with
+  `{"ref": "main"}` (admin, authentication on); `GET` on the same path shows
+  the status and the last log.
 - On the server: `deploy/fork/update.sh [branch-or-tag]`.
 
 Each deploy takes a `predeploy` backup, checks out the ref from the fork,
 installs dependencies, builds the frontend, restarts and waits for the health
-check. On failure it puts back the previous commit and database.
+check. On failure (including a service that does not come back healthy
+within two minutes) it puts back the previous commit and database.
+
+Rehearsed on 2026-12-22 against a simulated install (service user, venv,
+bare fork remote, systemctl stand-in): a successful deploy, a ref that does
+not exist, a failing frontend build and a version that crashes on start. Each
+failure left the previous version running with its data restored. Not
+rehearsed: the real systemd units and upstream's installer, which need the
+LXC.
 
 ## Backups
 
