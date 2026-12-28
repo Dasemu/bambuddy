@@ -1,7 +1,12 @@
 """HTTP routes of the business module, mounted under /api/v1/business.
 
 Single-user module: every route needs an admin (or authentication off, as in
-the rest of Bambuddy). The deploy endpoint additionally needs authentication on.
+the rest of Bambuddy) or an API key an admin gave access to (see access.py).
+Deploys and the keys' access itself are for admins only, and a deploy
+additionally needs authentication on.
+
+The MCP endpoint turns these routes into tools: a route's docstring is what an
+assistant reads to choose one.
 """
 
 import io
@@ -12,14 +17,18 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from backend.app.business import costing, deploy, schemas
+from backend.app.business.access import MANAGE, READ, key_access, require_business
 from backend.app.business.config import business_timezone
 from backend.app.business.models import (
     BizAllocation,
+    BizApiKeyAccess,
     BizChannel,
     BizExpense,
     BizPrint,
@@ -29,7 +38,7 @@ from backend.app.business.models import (
     BizSale,
     BizStockMovement,
 )
-from backend.app.business.money import quantize_cents, quantize_unit
+from backend.app.business.money import quantize_cents, quantize_unit, to_decimal
 from backend.app.business.services import (
     dashboard as dashboard_service,
     expenses as expense_service,
@@ -42,11 +51,14 @@ from backend.app.business.services.rates import current_rate_set, to_rates, upda
 from backend.app.core.auth import require_admin_if_auth_enabled
 from backend.app.core.config import settings as app_settings
 from backend.app.core.database import get_db
+from backend.app.models.api_key import APIKey
 from backend.app.models.user import User
 
 router = APIRouter(prefix="/business", tags=["business"])
 
 AdminUser = Annotated[User | None, Depends(require_admin_if_auth_enabled())]
+Reader = Annotated[None, Depends(require_business(READ))]
+Manager = Annotated[None, Depends(require_business(MANAGE))]
 Db = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 PHOTO_MAX_BYTES = 8 * 1024 * 1024
@@ -92,16 +104,57 @@ async def post_deploy(body: DeployRequest, user: AdminUser) -> dict[str, Any]:
     return {"accepted": True, "request": request}
 
 
+# --- API keys -----------------------------------------------------------------------
+
+
+@router.get("/api-keys/access", response_model=list[schemas.ApiKeyAccessOut])
+async def list_api_key_access(_user: AdminUser, db: Db):
+    """The API keys with access to the module, and what each may do."""
+    rows = await db.execute(
+        select(BizApiKeyAccess)
+        .join(APIKey, (APIKey.id == BizApiKeyAccess.api_key_ref) & (APIKey.key_prefix == BizApiKeyAccess.key_prefix))
+        .order_by(BizApiKeyAccess.api_key_ref)
+    )
+    return [
+        schemas.ApiKeyAccessOut(api_key_id=a.api_key_ref, can_read=a.can_read, can_manage=a.can_manage)
+        for a in rows.scalars().all()
+    ]
+
+
+@router.put("/api-keys/{key_id}/access", response_model=schemas.ApiKeyAccessOut)
+async def put_api_key_access(key_id: int, body: schemas.ApiKeyAccessIn, _user: AdminUser, db: Db):
+    """Give an API key access to the module, or take it away. Applies at once."""
+    api_key = await db.get(APIKey, key_id)
+    if api_key is None:
+        raise HTTPException(status_code=404, detail="API key not found")
+    can_read = body.can_read or body.can_manage
+    if can_read and api_key.user_id is not None:
+        owner = await db.scalar(select(User).where(User.id == api_key.user_id).options(selectinload(User.groups)))
+        if owner is None or not owner.is_admin:
+            raise HTTPException(status_code=422, detail="The API key must belong to an administrator")
+    access = await key_access(db, api_key)
+    if access is None:
+        # Also drops the row of a deleted key that had this id.
+        await db.execute(delete(BizApiKeyAccess).where(BizApiKeyAccess.api_key_ref == key_id))
+        access = BizApiKeyAccess(api_key_ref=key_id, key_prefix=api_key.key_prefix)
+        db.add(access)
+    access.can_read, access.can_manage = can_read, body.can_manage
+    await db.flush()
+    return schemas.ApiKeyAccessOut(api_key_id=key_id, can_read=can_read, can_manage=body.can_manage)
+
+
 # --- Rates ------------------------------------------------------------------------
 
 
 @router.get("/rates", response_model=schemas.RatesOut)
-async def get_rates(_user: AdminUser, db: Db):
+async def get_rates(_user: Reader, db: Db):
+    """The rates that costs and prices are computed with."""
     return await current_rate_set(db)
 
 
 @router.get("/rates/history", response_model=list[schemas.RatesOut])
-async def get_rates_history(_user: AdminUser, db: Db):
+async def get_rates_history(_user: Reader, db: Db):
+    """Every version of the rates, newest first."""
     from backend.app.business.models import BizRateSet
 
     await current_rate_set(db)
@@ -109,7 +162,7 @@ async def get_rates_history(_user: AdminUser, db: Db):
 
 
 @router.put("/rates", response_model=schemas.RatesOut)
-async def put_rates(body: schemas.RatesUpdate, _user: AdminUser, db: Db):
+async def put_rates(body: schemas.RatesUpdate, _user: Manager, db: Db):
     """Save new rates. Past prints, quotes and sales keep the rates they used.
 
     The filament and electricity prices are Bambuddy settings, not set here.
@@ -124,7 +177,7 @@ async def put_rates(body: schemas.RatesUpdate, _user: AdminUser, db: Db):
 
 
 @router.get("/spools", response_model=list[schemas.SpoolOut])
-async def list_spools(_user: AdminUser, db: Db):
+async def list_spools(_user: Reader, db: Db):
     """Inventory spools with the EUR/kg prints use. Prices are set in the inventory."""
     from backend.app.models.spool import Spool
 
@@ -196,7 +249,7 @@ async def _get_print(db: AsyncSession, print_id: int) -> BizPrint:
 
 @router.get("/prints", response_model=list[schemas.PrintOut])
 async def list_prints(
-    _user: AdminUser,
+    _user: Reader,
     db: Db,
     status: Annotated[str | None, Query(pattern="^(completed|failed|cancelled)$")] = None,
     unallocated: bool = False,
@@ -206,6 +259,9 @@ async def list_prints(
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
+    """Finished, failed and cancelled prints with their cost and the products they were assigned to. One not assigned
+    to a product is personal use and does not count for the business. ``unallocated`` lists those, failed ones too.
+    """
     query = select(BizPrint).order_by(BizPrint.started_at.desc(), BizPrint.id.desc())
     if status:
         query = query.where(BizPrint.status == status)
@@ -222,15 +278,15 @@ async def list_prints(
 
 
 @router.post("/prints/import", response_model=schemas.ImportResult)
-async def import_prints(_user: AdminUser, db: Db, since: datetime | None = None):
+async def import_prints(_user: Manager, db: Db, since: datetime | None = None):
     """Copy finished, failed and cancelled prints recorded by Bambuddy, deleted ones included."""
     created = await print_service.import_new_prints(db, since=since)
     return schemas.ImportResult(imported=len(created), prints=[_print_out(r) for r in created])
 
 
 @router.post("/prints/sync", response_model=schemas.SyncResult)
-async def sync_prints(_user: AdminUser, db: Db):
-    """Copy new prints, as the module does while it is open, and list those that just ended."""
+async def sync_prints(_user: Manager, db: Db):
+    """Copy new prints. ``settling`` lists those that just ended: they are copied, with their cost, at ``ready_at``."""
     created = await print_service.import_new_prints(db, automatic=True)
     settling = [
         schemas.SettlingPrintOut(
@@ -248,7 +304,7 @@ async def sync_prints(_user: AdminUser, db: Db):
 
 
 @router.post("/prints", response_model=schemas.PrintOut, status_code=201)
-async def create_manual_print(body: schemas.ManualPrintIn, _user: AdminUser, db: Db):
+async def create_manual_print(body: schemas.ManualPrintIn, _user: Manager, db: Db):
     """Manual entry, for prints Bambuddy did not record."""
     try:
         record = await print_service.create_print(
@@ -273,12 +329,14 @@ async def create_manual_print(body: schemas.ManualPrintIn, _user: AdminUser, db:
 
 
 @router.get("/prints/{print_id}", response_model=schemas.PrintOut)
-async def get_print(print_id: int, _user: AdminUser, db: Db):
+async def get_print(print_id: int, _user: Reader, db: Db):
+    """One print with its cost, filaments and the products it was assigned to."""
     return _print_out(await _get_print(db, print_id))
 
 
 @router.patch("/prints/{print_id}", response_model=schemas.PrintOut)
-async def update_print(print_id: int, body: schemas.PrintUpdate, _user: AdminUser, db: Db):
+async def update_print(print_id: int, body: schemas.PrintUpdate, _user: Manager, db: Db):
+    """Change a print's name or notes."""
     record = await _get_print(db, print_id)
     for field in body.model_fields_set:
         setattr(record, field, getattr(body, field))
@@ -287,7 +345,7 @@ async def update_print(print_id: int, body: schemas.PrintUpdate, _user: AdminUse
 
 
 @router.delete("/prints/{print_id}", status_code=204)
-async def delete_print(print_id: int, _user: AdminUser, db: Db):
+async def delete_print(print_id: int, _user: Manager, db: Db):
     """Remove the module's copy. Bambuddy's own record is not touched; an
     imported print comes back only if imported by hand. Its production leaves the stock."""
     record = await _get_print(db, print_id)
@@ -296,8 +354,10 @@ async def delete_print(print_id: int, _user: AdminUser, db: Db):
 
 
 @router.put("/prints/{print_id}/allocations", response_model=schemas.PrintOut)
-async def put_allocations(print_id: int, body: list[schemas.AllocationIn], _user: AdminUser, db: Db):
-    """Assign a print to products, which makes it count for the business. Mixed plates split by grams."""
+async def put_allocations(print_id: int, body: list[schemas.AllocationIn], _user: Manager, db: Db):
+    """Assign a print to products, which makes all of it count for the business. An empty list makes it personal use.
+    A failed or cancelled print takes only rejected pieces. Mixed plates split by grams.
+    """
     record = await _get_print(db, print_id)
     try:
         await print_service.set_allocations(
@@ -380,7 +440,8 @@ async def _check_sku(db: AsyncSession, sku: str | None, product_id: int | None =
 
 
 @router.get("/products", response_model=list[schemas.ProductOut])
-async def list_products(_user: AdminUser, db: Db, include_inactive: bool = False):
+async def list_products(_user: Reader, db: Db, include_inactive: bool = False):
+    """The product catalogue with cost per piece, price, margin and stock."""
     query = select(BizProduct).order_by(func.lower(BizProduct.name))
     if not include_inactive:
         query = query.where(BizProduct.active.is_(True))
@@ -389,7 +450,8 @@ async def list_products(_user: AdminUser, db: Db, include_inactive: bool = False
 
 
 @router.post("/products", response_model=schemas.ProductOut, status_code=201)
-async def create_product(body: schemas.ProductIn, _user: AdminUser, db: Db):
+async def create_product(body: schemas.ProductIn, _user: Manager, db: Db):
+    """Add a product to the catalogue."""
     await _check_sku(db, body.sku or None)
     data = body.model_dump(exclude={"extras"})
     data["sku"] = data["sku"] or None
@@ -401,7 +463,8 @@ async def create_product(body: schemas.ProductIn, _user: AdminUser, db: Db):
 
 
 @router.get("/products/{product_id}", response_model=schemas.ProductDetailOut)
-async def get_product(product_id: int, _user: AdminUser, db: Db):
+async def get_product(product_id: int, _user: Reader, db: Db):
+    """One product with its cost, price, stock and production history."""
     product = await _get_product(db, product_id)
     rows = (
         await db.execute(
@@ -427,7 +490,8 @@ async def get_product(product_id: int, _user: AdminUser, db: Db):
 
 
 @router.patch("/products/{product_id}", response_model=schemas.ProductOut)
-async def update_product(product_id: int, body: schemas.ProductUpdate, _user: AdminUser, db: Db):
+async def update_product(product_id: int, body: schemas.ProductUpdate, _user: Manager, db: Db):
+    """Change a product. Only the fields sent change; null clears an optional one."""
     product = await _get_product(db, product_id)
     fields = body.model_fields_set
     if "name" in fields and body.name is None:
@@ -453,7 +517,7 @@ async def update_product(product_id: int, body: schemas.ProductUpdate, _user: Ad
 
 
 @router.delete("/products/{product_id}", status_code=204)
-async def delete_product(product_id: int, _user: AdminUser, db: Db):
+async def delete_product(product_id: int, _user: Manager, db: Db):
     """Delete a product with no production history; deactivate it otherwise."""
     product = await _get_product(db, product_id)
     used = (await db.execute(select(BizAllocation.id).where(BizAllocation.product_id == product_id).limit(1))).first()
@@ -466,7 +530,7 @@ async def delete_product(product_id: int, _user: AdminUser, db: Db):
 
 
 @router.post("/products/{product_id}/photo", response_model=schemas.ProductOut)
-async def put_product_photo(product_id: int, _user: AdminUser, db: Db, file: Annotated[UploadFile, File()]):
+async def put_product_photo(product_id: int, _user: Manager, db: Db, file: Annotated[UploadFile, File()]):
     """Upload a photo. It is re-encoded as JPEG, at most 1600 px on its long edge."""
     from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -492,7 +556,7 @@ async def put_product_photo(product_id: int, _user: AdminUser, db: Db, file: Ann
 
 
 @router.get("/products/{product_id}/photo")
-async def get_product_photo(product_id: int, _user: AdminUser, db: Db):
+async def get_product_photo(product_id: int, _user: Reader, db: Db):
     product = await _get_product(db, product_id)
     path = _photo_dir() / (product.photo_path or "")
     if not product.photo_path or not path.is_file():
@@ -501,7 +565,8 @@ async def get_product_photo(product_id: int, _user: AdminUser, db: Db):
 
 
 @router.delete("/products/{product_id}/photo", status_code=204)
-async def delete_product_photo(product_id: int, _user: AdminUser, db: Db):
+async def delete_product_photo(product_id: int, _user: Manager, db: Db):
+    """Remove a product's photo."""
     product = await _get_product(db, product_id)
     if product.photo_path:
         (_photo_dir() / product.photo_path).unlink(missing_ok=True)
@@ -549,7 +614,7 @@ async def _quote(db: AsyncSession, body: schemas.QuoteIn) -> schemas.QuoteOut:
 
 
 @router.post("/quote", response_model=schemas.QuoteOut)
-async def post_quote(body: schemas.QuoteIn, _user: AdminUser, db: Db):
+async def calculate_quote(body: schemas.QuoteIn, _user: Reader, db: Db):
     """Estimate cost and price from slicer numbers, before printing."""
     return await _quote(db, body)
 
@@ -566,13 +631,14 @@ def _saved_quote_out(q: BizQuote) -> schemas.SavedQuoteOut:
 
 
 @router.get("/quotes", response_model=list[schemas.SavedQuoteOut])
-async def list_quotes(_user: AdminUser, db: Db, limit: Annotated[int, Query(ge=1, le=500)] = 100):
+async def list_quotes(_user: Reader, db: Db, limit: Annotated[int, Query(ge=1, le=500)] = 100):
+    """Saved quotes, newest first."""
     rows = (await db.execute(select(BizQuote).order_by(BizQuote.id.desc()).limit(limit))).scalars().all()
     return [_saved_quote_out(q) for q in rows]
 
 
 @router.post("/quotes", response_model=schemas.SavedQuoteOut, status_code=201)
-async def save_quote(body: schemas.SavedQuoteIn, _user: AdminUser, db: Db):
+async def create_quote(body: schemas.SavedQuoteIn, _user: Manager, db: Db):
     """Compute and keep a quote. Its rates and results stay as they were."""
     result = await _quote(db, body.input)
     record = BizQuote(
@@ -593,7 +659,8 @@ async def save_quote(body: schemas.SavedQuoteIn, _user: AdminUser, db: Db):
 
 
 @router.delete("/quotes/{quote_id}", status_code=204)
-async def delete_quote(quote_id: int, _user: AdminUser, db: Db):
+async def delete_quote(quote_id: int, _user: Manager, db: Db):
+    """Delete a saved quote."""
     record = await db.get(BizQuote, quote_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Quote not found")
@@ -604,7 +671,8 @@ async def delete_quote(quote_id: int, _user: AdminUser, db: Db):
 
 
 @router.get("/channels", response_model=list[schemas.ChannelOut])
-async def list_channels(_user: AdminUser, db: Db):
+async def list_channels(_user: Reader, db: Db):
+    """Sales channels and their fees."""
     await sales_service.default_channel(db)  # seeds "Venta física" on first use
     return (await db.execute(select(BizChannel).order_by(BizChannel.id))).scalars().all()
 
@@ -618,7 +686,8 @@ async def _check_channel_name(db: AsyncSession, name: str, channel_id: int | Non
 
 
 @router.post("/channels", response_model=schemas.ChannelOut, status_code=201)
-async def create_channel(body: schemas.ChannelIn, _user: AdminUser, db: Db):
+async def create_channel(body: schemas.ChannelIn, _user: Manager, db: Db):
+    """Add a sales channel with its fees."""
     await _check_channel_name(db, body.name)
     channel = BizChannel(**body.model_dump())
     db.add(channel)
@@ -627,7 +696,7 @@ async def create_channel(body: schemas.ChannelIn, _user: AdminUser, db: Db):
 
 
 @router.patch("/channels/{channel_id}", response_model=schemas.ChannelOut)
-async def update_channel(channel_id: int, body: schemas.ChannelUpdate, _user: AdminUser, db: Db):
+async def update_channel(channel_id: int, body: schemas.ChannelUpdate, _user: Manager, db: Db):
     """Fee changes apply to new sales only; recorded sales keep their fee."""
     channel = await db.get(BizChannel, channel_id)
     if channel is None:
@@ -667,7 +736,7 @@ def _sale_out(sale: BizSale) -> schemas.SaleOut:
 
 @router.get("/sales", response_model=list[schemas.SaleOut])
 async def list_sales(
-    _user: AdminUser,
+    _user: Reader,
     db: Db,
     product_id: int | None = None,
     channel_id: int | None = None,
@@ -676,6 +745,7 @@ async def list_sales(
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
+    """Sales, newest first, with revenue, cost, fee and profit."""
     query = select(BizSale).order_by(BizSale.sold_at.desc(), BizSale.id.desc())
     if product_id is not None:
         query = query.where(BizSale.product_id == product_id)
@@ -690,7 +760,7 @@ async def list_sales(
 
 
 @router.post("/sales", response_model=schemas.SaleOut, status_code=201)
-async def create_sale(body: schemas.SaleIn, _user: AdminUser, db: Db):
+async def create_sale(body: schemas.SaleIn, _user: Manager, db: Db):
     """Record a sale. Price defaults to the product's price; its cost is frozen."""
     try:
         sale = await sales_service.create_sale(
@@ -710,7 +780,7 @@ async def create_sale(body: schemas.SaleIn, _user: AdminUser, db: Db):
 
 
 @router.delete("/sales/{sale_id}", status_code=204)
-async def delete_sale(sale_id: int, _user: AdminUser, db: Db):
+async def delete_sale(sale_id: int, _user: Manager, db: Db):
     """Remove a sale recorded by mistake; its pieces go back to stock."""
     sale = await db.get(BizSale, sale_id)
     if sale is None:
@@ -730,19 +800,17 @@ async def _get_expense(db: AsyncSession, expense_id: int) -> BizExpense:
 
 @router.get("/expenses", response_model=list[schemas.ExpenseOut])
 async def list_expenses(
-    _user: AdminUser, db: Db, excluded: bool = False, limit: Annotated[int, Query(ge=1, le=1000)] = 200
+    _user: Reader, db: Db, excluded: bool = False, limit: Annotated[int, Query(ge=1, le=1000)] = 200
 ):
-    """What the business paid for, newest first. Priced spools of the inventory are included.
-
-    ``excluded`` lists instead the spools left out of the costs.
+    """What the business paid for, newest first, with its category and shop. Priced spools of the inventory are
+    included by themselves. ``excluded`` lists instead the spools left out because the business did not buy them.
     """
     return await expense_service.list_expenses(db, excluded=excluded, limit=limit)
 
 
 @router.post("/expenses", response_model=schemas.ExpenseOut, status_code=201)
-async def create_expense(body: schemas.ExpenseIn, _user: AdminUser, db: Db):
+async def create_expense(body: schemas.ExpenseIn, _user: Manager, db: Db):
     """Record a cost of the business (spare part, tool...). It does not change the cost of any piece.
-
     Not for spools: enter their price in the inventory and they appear here.
     """
     expense = BizExpense(**body.model_dump())
@@ -752,7 +820,7 @@ async def create_expense(body: schemas.ExpenseIn, _user: AdminUser, db: Db):
 
 
 @router.patch("/expenses/{expense_id}", response_model=schemas.ExpenseOut)
-async def update_expense(expense_id: int, body: schemas.ExpenseUpdate, _user: AdminUser, db: Db):
+async def update_expense(expense_id: int, body: schemas.ExpenseUpdate, _user: Manager, db: Db):
     """Correct a recorded cost. A spool's price, name and shop are changed in the inventory."""
     expense = await _get_expense(db, expense_id)
     changes = body.model_dump(exclude_unset=True)
@@ -765,13 +833,13 @@ async def update_expense(expense_id: int, body: schemas.ExpenseUpdate, _user: Ad
 
 
 @router.delete("/expenses/{expense_id}", status_code=204)
-async def delete_expense(expense_id: int, _user: AdminUser, db: Db):
+async def delete_expense(expense_id: int, _user: Manager, db: Db):
     """Remove a cost. A spool stays in the inventory, left out of the costs."""
     await expense_service.delete_expense(db, await _get_expense(db, expense_id))
 
 
 @router.post("/expenses/{expense_id}/restore", status_code=204)
-async def restore_expense(expense_id: int, _user: AdminUser, db: Db):
+async def restore_expense(expense_id: int, _user: Manager, db: Db):
     """Count again a spool that was left out of the costs. Without a price, it counts once it has one."""
     (await _get_expense(db, expense_id)).hidden = False
     await db.flush()
@@ -782,7 +850,7 @@ async def restore_expense(expense_id: int, _user: AdminUser, db: Db):
 
 
 @router.get("/stock", response_model=list[schemas.StockOut])
-async def list_stock(_user: AdminUser, db: Db, include_inactive: bool = False):
+async def list_stock(_user: Reader, db: Db, include_inactive: bool = False):
     """Stock per product, with its value at the current cost per piece."""
     levels = await sales_service.stock_levels(db)
     query = select(BizProduct).order_by(func.lower(BizProduct.name))
@@ -813,8 +881,9 @@ async def list_stock(_user: AdminUser, db: Db, include_inactive: bool = False):
 
 @router.get("/stock/movements", response_model=list[schemas.MovementOut])
 async def list_movements(
-    _user: AdminUser, db: Db, product_id: int | None = None, limit: Annotated[int, Query(ge=1, le=1000)] = 200
+    _user: Reader, db: Db, product_id: int | None = None, limit: Annotated[int, Query(ge=1, le=1000)] = 200
 ):
+    """Stock movements, newest first: production, sales and adjustments made by hand."""
     query = select(BizStockMovement).order_by(BizStockMovement.occurred_at.desc(), BizStockMovement.id.desc())
     if product_id is not None:
         query = query.where(BizStockMovement.product_id == product_id)
@@ -822,7 +891,7 @@ async def list_movements(
 
 
 @router.post("/stock/adjustments", response_model=schemas.MovementOut, status_code=201)
-async def create_adjustment(body: schemas.AdjustmentIn, _user: AdminUser, db: Db):
+async def create_adjustment(body: schemas.AdjustmentIn, _user: Manager, db: Db):
     """Correct the stock by hand: + pieces found, - pieces lost, broken or given away."""
     if body.quantity == 0:
         raise HTTPException(status_code=422, detail="The adjustment cannot be zero.")
@@ -841,7 +910,8 @@ async def create_adjustment(body: schemas.AdjustmentIn, _user: AdminUser, db: Db
 
 
 @router.delete("/stock/adjustments/{movement_id}", status_code=204)
-async def delete_adjustment(movement_id: int, _user: AdminUser, db: Db):
+async def delete_adjustment(movement_id: int, _user: Manager, db: Db):
+    """Remove a stock adjustment made by hand."""
     movement = await db.get(BizStockMovement, movement_id)
     if movement is None or movement.kind != "adjustment":
         raise HTTPException(status_code=404, detail="Adjustment not found")
@@ -891,8 +961,10 @@ def _month_out(fig: dashboard_service.MonthFigures) -> schemas.MonthOut:
 
 
 @router.get("/dashboard", response_model=schemas.DashboardOut)
-async def get_dashboard(_user: AdminUser, db: Db, first: Month = None, last: Month = None, top: int = 5):
-    """Monthly filament use, costs, revenue, profit and failure rate, plus top products."""
+async def get_dashboard(_user: Reader, db: Db, first: Month = None, last: Month = None, top: int = 5):
+    """Monthly figures of the business and top products. ``net_profit`` is the balance: sales minus fees and costs paid
+    (``purchases``). ``personal_grams`` and ``personal_cost`` are the prints not assigned to a product, in no other figure.
+    """
     first, last = _period(first, last)
     tz = business_timezone()
     board = await dashboard_service.build_dashboard(db, first, last, tz, top=max(1, min(top, 50)))
@@ -922,7 +994,7 @@ EXPORTS = ("monthly", "prints", "sales", "expenses", "products", "stock")
 @router.get("/export/{dataset}.csv")
 async def export_csv(
     dataset: str,
-    _user: AdminUser,
+    _user: Reader,
     db: Db,
     first: Month = None,
     last: Month = None,
@@ -1064,3 +1136,14 @@ async def export_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="bambuddy-{dataset}{suffix}.csv"'},
     )
+
+
+# --- Route names -------------------------------------------------------------------
+
+# "list_sales" -> "list_business_sales". A route's name is the name of its MCP
+# tool, read among those of the rest of Bambuddy (which has prints and stock
+# of its own). The verb stays first: the endpoint reads from it what a tool does.
+for _route in router.routes:
+    if isinstance(_route, APIRoute):
+        _verb, _, _rest = _route.name.partition("_")
+        _route.name = f"{_verb}_business_{_rest}"

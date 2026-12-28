@@ -306,3 +306,15 @@ class BizQuote(Base):
     input_json: Mapped[str] = mapped_column(Text)  # QuoteIn as sent
     result_json: Mapped[str] = mapped_column(Text)  # QuoteOut as computed
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class BizApiKeyAccess(Base):
+    """What an upstream API key may do in the module (see access.py). No row: nothing."""
+
+    __tablename__ = "biz_api_key_access"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    api_key_ref: Mapped[int] = mapped_column(Integer, unique=True, index=True)  # upstream api_keys.id
+    key_prefix: Mapped[str] = mapped_column(String(20))  # tells the key from a later one with the same id
+    can_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_manage: Mapped[bool] = mapped_column(Boolean, default=False)

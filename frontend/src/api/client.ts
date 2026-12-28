@@ -1631,6 +1631,22 @@ export interface APIKeyCreate {
   expires_at?: string | null;
 }
 
+// fork: what PATCH /api-keys/{id} is used for here
+export type APIKeyPermissions = Pick<
+  APIKey,
+  | 'can_queue'
+  | 'can_control_printer'
+  | 'can_read_status'
+  | 'can_manage_library'
+  | 'can_manage_inventory'
+  | 'can_manage_maintenance'
+  | 'can_manage_archives'
+  | 'can_manage_projects'
+  | 'can_access_cloud'
+  | 'can_update_energy_cost'
+  | 'can_send_notifications'
+>;
+
 export interface APIKeyCreateResponse extends APIKey {
   key: string;  // Full key, only shown on creation
 }
@@ -8844,6 +8860,12 @@ export const api = {
   createAPIKey: (data: APIKeyCreate) =>
     request<APIKeyCreateResponse>('/api-keys/', {
       method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  // fork:
+  updateAPIKey: (id: number, data: Partial<APIKeyPermissions>) =>
+    request<APIKey>(`/api-keys/${id}`, {
+      method: 'PATCH',
       body: JSON.stringify(data),
     }),
   deleteAPIKey: (id: number) =>
