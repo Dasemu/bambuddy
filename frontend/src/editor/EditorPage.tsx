@@ -37,6 +37,7 @@ import { EDITOR_NS } from './i18n/register';
 import { cutObject, type CutOptions } from './model/cut';
 import { arrange, dropToBed, isOffBed, layOnFace, objectBox, translated } from './model/geometry';
 import { loadModel } from './model/load';
+import { isPurgeObject } from './model/purge';
 import { DEFAULT_BED, newId, type EditorObject } from './model/types';
 import { Viewport, type Tool } from './model/viewport';
 import { write3mf } from './model/write3mf';
@@ -504,7 +505,7 @@ export function EditorPage() {
           )}
         </div>
 
-        <aside className="md:w-72 max-h-[45%] md:max-h-none overflow-y-auto p-3 space-y-4 bg-bambu-dark-secondary border-t md:border-t-0 md:border-l border-bambu-dark-tertiary">
+        <aside className="md:w-72 max-h-[45%] md:max-h-none overflow-y-auto p-3 pb-20 space-y-4 bg-bambu-dark-secondary border-t md:border-t-0 md:border-l border-bambu-dark-tertiary">
           <section className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-white">{t('objects')}</h2>
@@ -526,6 +527,7 @@ export function EditorPage() {
                     }`}
                   >
                     {o.name}
+                    {state.colors.length > 1 && isPurgeObject(o) && ` (${t('purge.mark')})`}
                   </button>
                 </li>
               ))}
