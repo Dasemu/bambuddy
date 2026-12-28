@@ -776,14 +776,14 @@ async def delete_sale(sale_id: int, _user: Manager, db: Db):
 
 
 @router.get("/expenses", response_model=list[schemas.ExpenseOut])
-async def list_expenses(_user: AdminUser, db: Db, limit: Annotated[int, Query(ge=1, le=1000)] = 200):
+async def list_expenses(_user: Reader, db: Db, limit: Annotated[int, Query(ge=1, le=1000)] = 200):
     """Purchases for the business (spare parts, tools...), newest first."""
     query = select(BizExpense).order_by(BizExpense.spent_on.desc(), BizExpense.id.desc()).limit(limit)
     return (await db.execute(query)).scalars().all()
 
 
 @router.post("/expenses", response_model=schemas.ExpenseOut, status_code=201)
-async def create_expense(body: schemas.ExpenseIn, _user: AdminUser, db: Db):
+async def create_expense(body: schemas.ExpenseIn, _user: Manager, db: Db):
     """Record a purchase. It lowers that month's net profit, not the cost of any piece.
 
     Not for filament: each print already counts what it used.
@@ -795,7 +795,8 @@ async def create_expense(body: schemas.ExpenseIn, _user: AdminUser, db: Db):
 
 
 @router.delete("/expenses/{expense_id}", status_code=204)
-async def delete_expense(expense_id: int, _user: AdminUser, db: Db):
+async def delete_expense(expense_id: int, _user: Manager, db: Db):
+    """Delete a purchase."""
     expense = await db.get(BizExpense, expense_id)
     if expense is None:
         raise HTTPException(status_code=404, detail="Expense not found")

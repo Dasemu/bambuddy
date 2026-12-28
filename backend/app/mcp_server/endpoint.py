@@ -73,7 +73,7 @@ INSTRUCTIONS = (
     "confirm with the user before calling them. "
     # fork:
     "Tools with 'business' in their name are the shop's own books: product costs and prices, sales, "
-    "stock, quotes and monthly results. Start with get_business_dashboard. Amounts are EUR, as decimal strings."
+    "purchases, stock, quotes and monthly results. Start with get_business_dashboard. Amounts are EUR, as decimal strings."
 )
 
 
