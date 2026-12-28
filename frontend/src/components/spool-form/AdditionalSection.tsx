@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { Scale } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { RollPriceField } from '../../business/components/RollPriceField'; // fork: business module
 import { useToast } from '../../contexts/ToastContext';
 import { toDateTimeLocalValue } from '../../utils/date';
 import type { AdditionalSectionProps } from './types';
@@ -359,6 +360,13 @@ export function AdditionalSection({
           </div>
         </div>
       </div>
+
+      {/* fork: price of the whole roll, converted to the cost per kg above */}
+      <RollPriceField
+        costPerKg={formData.cost_per_kg}
+        labelWeight={formData.label_weight}
+        onChange={(v) => updateField('cost_per_kg', v)}
+      />
 
       {/* Material number (#2870). Hidden in Spoolman mode: there the number
           is Spoolman's filament-level article_number, maintained in Spoolman

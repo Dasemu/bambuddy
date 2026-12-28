@@ -56,9 +56,9 @@ class RatesOut(BaseModel):
 
 class RatesUpdate(IgnoresNullForRequiredColumns):
     __orm_table__ = "biz_rate_set"
+    # Refuse, not ignore, the prices that belong to Bambuddy's settings.
+    model_config = ConfigDict(extra="forbid")
 
-    filament_eur_per_kg: OptionalAmount = None
-    energy_eur_per_kwh: OptionalAmount = None
     printer_power_kw: OptionalAmount = None
     machine_eur_per_hour: OptionalAmount = None
     labour_eur_per_hour: OptionalAmount = None
@@ -68,24 +68,13 @@ class RatesUpdate(IgnoresNullForRequiredColumns):
     note: str | None = Field(default=None, max_length=255)
 
 
-class SpoolPriceOut(BaseModel):
+class SpoolOut(BaseModel):
     spool_id: int
     material: str | None
     color_name: str | None
     brand: str | None
-    label_weight: int
-    archived: bool
-    roll_price: OptionalAmount
-    roll_grams: int | None
-    eur_per_kg: OptionalAmount  # what prints will use
-    source: str  # "roll_price", "upstream" or "default"
-
-
-class SpoolPriceIn(IgnoresNullForRequiredColumns):
-    __orm_table__ = "biz_spool_price"
-
-    roll_price: Amount = Field(ge=0)
-    roll_grams: int | None = Field(default=None, gt=0, le=100_000)  # default: the spool's label weight
+    eur_per_kg: Amount  # what prints will use
+    is_default_price: bool  # the spool has no price of its own
 
 
 class FilamentIn(BaseModel):
@@ -171,6 +160,10 @@ class PrintOut(BaseModel):
 class ImportResult(BaseModel):
     imported: int
     prints: list[PrintOut]
+
+
+class SyncResult(BaseModel):
+    imported: int
 
 
 class ExtraIn(BaseModel):

@@ -16,9 +16,10 @@ What the person with the server and the printer does, in order:
 3. Open `http://<lxc-ip>:8000`, enable authentication and create the admin.
 4. Prepare the P1S (LAN Only, Developer Mode, access code, serial, fixed IP,
    SD card, "Store sent files on external storage") and add it in Bambuddy.
-5. Print something small, then in Negocio → Impresiones press "Importar de
-   Bambuddy": the print must appear with its grams and cost.
-6. In Negocio → Rollos enter the price of each roll, and check the rates in
+5. Print something small and open Negocio → Impresiones 15 minutes after it
+   ends: the print must appear with its grams and cost.
+6. In Filamento enter the price of each roll (spool → Color y coste), in
+   Ajustes the default filament and electricity prices, and check the rest in
    Negocio → Tarifas.
 7. Back up the container (for example a Proxmox scheduled backup) so that
    `/var/backups/bambuddy` also lives outside it.

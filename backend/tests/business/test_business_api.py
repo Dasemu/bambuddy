@@ -1,7 +1,7 @@
 """Business module API: rates, spool prices, prints, plate split, products, quote."""
 
 import io
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 
 import pytest
@@ -16,9 +16,8 @@ from backend.app.models.spool_usage_history import SpoolUsageHistory
 pytestmark = pytest.mark.integration
 
 API = "/api/v1/business"
+BAMBUDDY_PRICES = {"default_filament_cost": 20, "energy_cost_per_kwh": 0.20}
 RATES = {
-    "filament_eur_per_kg": "20",
-    "energy_eur_per_kwh": "0.20",
     "printer_power_kw": "0.12",
     "machine_eur_per_hour": "0.30",
     "labour_eur_per_hour": "15",
@@ -28,7 +27,13 @@ RATES = {
 T0 = datetime(2026, 12, 1, 10, 0, 0)
 
 
+async def _set_bambuddy_prices(client: AsyncClient, **changes) -> None:
+    resp = await client.patch("/api/v1/settings", json={**BAMBUDDY_PRICES, **changes})
+    assert resp.status_code == 200, resp.text
+
+
 async def _set_rates(client: AsyncClient, **changes) -> dict:
+    await _set_bambuddy_prices(client)
     resp = await client.put(f"{API}/rates", json={**RATES, **changes})
     assert resp.status_code == 200, resp.text
     return resp.json()
@@ -57,11 +62,8 @@ async def _product(client: AsyncClient, **overrides) -> dict:
 
 
 class TestRates:
-    async def test_first_read_seeds_from_upstream_settings(self, async_client: AsyncClient):
-        resp = await async_client.patch(
-            "/api/v1/settings", json={"default_filament_cost": 21.5, "energy_cost_per_kwh": 0.18}
-        )
-        assert resp.status_code == 200, resp.text
+    async def test_filament_and_energy_prices_follow_bambuddy_settings(self, async_client: AsyncClient):
+        await _set_bambuddy_prices(async_client, default_filament_cost=21.5, energy_cost_per_kwh=0.18)
         resp = await async_client.get(f"{API}/rates")
         assert resp.status_code == 200
         body = resp.json()
@@ -69,7 +71,20 @@ class TestRates:
         assert D(body["energy_eur_per_kwh"]) == D("0.18")
         assert body["rounding_rule"] == "end_90"
 
+        kept = (await async_client.put(f"{API}/rates", json={"labour_eur_per_hour": "18"})).json()
+        await _set_bambuddy_prices(async_client, default_filament_cost=30, energy_cost_per_kwh=0.18)
+        changed = (await async_client.get(f"{API}/rates")).json()
+        assert changed["id"] != kept["id"]
+        assert D(changed["filament_eur_per_kg"]) == D(30)
+        assert D(changed["labour_eur_per_hour"]) == D(18)
+        assert (await async_client.get(f"{API}/rates")).json()["id"] == changed["id"]  # no change, no version
+
+    async def test_bambuddy_prices_cannot_be_set_here(self, async_client: AsyncClient):
+        for field in ("filament_eur_per_kg", "energy_eur_per_kwh"):
+            assert (await async_client.put(f"{API}/rates", json={field: "9"})).status_code == 422
+
     async def test_update_adds_a_version(self, async_client: AsyncClient):
+        await _set_bambuddy_prices(async_client)
         first = (await async_client.get(f"{API}/rates")).json()
         second = await _set_rates(async_client, labour_eur_per_hour="18,50")
         assert second["id"] != first["id"]
@@ -97,7 +112,7 @@ class TestManualPrints:
     async def test_past_prints_keep_their_rates(self, async_client: AsyncClient):
         await _set_rates(async_client)
         before = await _manual_print(async_client)
-        await _set_rates(async_client, filament_eur_per_kg="40")
+        await _set_bambuddy_prices(async_client, default_filament_cost=40)
         after = await _manual_print(async_client)
         again = (await async_client.get(f"{API}/prints/{before['id']}")).json()
         assert again["total_cost"] == "2.3480"
@@ -227,21 +242,77 @@ class TestImport:
         again = (await async_client.post(f"{API}/prints/import")).json()
         assert again["imported"] == 0
 
-    async def test_roll_price_wins_over_upstream_cost(self, async_client: AsyncClient, db_session):
+    async def test_costs_recorded_by_bambuddy_are_kept(self, async_client: AsyncClient, db_session):
+        """Energy at the price of its hours and the printer's own wear, not the module's rates."""
         await _set_rates(async_client)
-        spool = Spool(material="PETG", label_weight=1000, cost_per_kg=18.0)
-        db_session.add(spool)
+        common = {"status": "completed", "duration_seconds": 3600, "filament_used_grams": 10.0}
+        db_session.add_all(
+            [
+                PrintLogEntry(
+                    print_name="Medida", started_at=T0, energy_kwh=0.5, energy_cost=0.04, wear_cost=0.75, **common
+                ),
+                PrintLogEntry(print_name="Sin datos", started_at=T0 + timedelta(hours=2), **common),
+            ]
+        )
         await db_session.commit()
-        resp = await async_client.put(f"{API}/spool-prices/{spool.id}", json={"roll_price": "22,99"})
+        prints = {p["name"]: p for p in (await async_client.post(f"{API}/prints/import")).json()["prints"]}
+        assert prints["Medida"]["energy_cost"] == "0.0400"
+        assert prints["Medida"]["machine_cost"] == "0.7500"
+        assert prints["Medida"]["total_cost"] == "0.9900"  # 0.20 + 0.04 + 0.75
+        assert prints["Sin datos"]["energy_cost"] == "0.0240"  # 0.12 kW x 1 h x 0.20
+        assert prints["Sin datos"]["machine_cost"] == "0.3000"
+
+    async def test_sync_leaves_out_deleted_and_just_finished_prints(self, async_client: AsyncClient, db_session):
+        now = datetime.now(UTC).replace(tzinfo=None)
+        db_session.add_all(
+            [
+                PrintLogEntry(print_name="Vieja", status="completed", started_at=T0, completed_at=T0),
+                PrintLogEntry(
+                    print_name="Recién acabada",
+                    status="completed",
+                    started_at=now - timedelta(hours=1),
+                    completed_at=now,
+                ),
+            ]
+        )
+        await db_session.commit()
+        assert (await async_client.post(f"{API}/prints/sync")).json() == {"imported": 1}
+        (old,) = (await async_client.get(f"{API}/prints")).json()
+        assert old["name"] == "Vieja"
+
+        assert (await async_client.delete(f"{API}/prints/{old['id']}")).status_code == 204
+        assert (await async_client.post(f"{API}/prints/sync")).json() == {"imported": 0}
+        # By hand, both come in, and the deleted one can be deleted again.
+        result = (await async_client.post(f"{API}/prints/import")).json()
+        assert {p["name"] for p in result["prints"]} == {"Vieja", "Recién acabada"}
+        again = next(p for p in result["prints"] if p["name"] == "Vieja")
+        assert (await async_client.delete(f"{API}/prints/{again['id']}")).status_code == 204
+        assert (await async_client.post(f"{API}/prints/sync")).json() == {"imported": 0}
+
+
+class TestSpools:
+    async def test_inventory_price_is_the_only_one(self, async_client: AsyncClient, db_session):
+        await _set_rates(async_client)
+        priced = Spool(material="PETG", label_weight=1000, cost_per_kg=18.0)
+        unpriced = Spool(material="PLA", label_weight=1000)
+        free = Spool(material="TPU", label_weight=250, cost_per_kg=0)
+        db_session.add_all([priced, unpriced, free])
+        await db_session.commit()
+        ids = [priced.id, unpriced.id, free.id]
+
+        spools = {s["spool_id"]: s for s in (await async_client.get(f"{API}/spools")).json()}
+        assert [(spools[i]["eur_per_kg"], spools[i]["is_default_price"]) for i in ids] == [
+            ("18.0000", False),
+            ("20.0000", True),
+            ("0.0000", False),
+        ]
+        body = await _manual_print(async_client, filaments=[{"grams": "100", "spool_id": i} for i in ids])
+        assert [f["cost"] for f in body["filaments"]] == ["1.8000", "2.0000", "0.0000"]
+
+        resp = await async_client.patch(f"/api/v1/inventory/spools/{priced.id}", json={"cost_per_kg": 30})
         assert resp.status_code == 200, resp.text
-        assert resp.json()["eur_per_kg"] == "22.9900"
-        assert resp.json()["source"] == "roll_price"
-        half = await async_client.put(f"{API}/spool-prices/{spool.id}", json={"roll_price": "15", "roll_grams": 500})
-        assert half.json()["eur_per_kg"] == "30.0000"
-        body = await _manual_print(async_client, filaments=[{"grams": "100", "spool_id": spool.id}])
+        body = await _manual_print(async_client, filaments=[{"grams": "100", "spool_id": priced.id}])
         assert body["filament_cost"] == "3.0000"
-        listed = (await async_client.get(f"{API}/spool-prices")).json()
-        assert any(s["spool_id"] == spool.id and s["roll_price"] == "15.0000" for s in listed)
 
 
 class TestProductsAndSplit:

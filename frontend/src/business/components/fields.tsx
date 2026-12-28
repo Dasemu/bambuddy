@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { parseDecimalInput } from '../format';
 
 export const inputClass =
-  'w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none';
+  'w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none disabled:opacity-60';
 
 interface FieldProps {
   label: string;
@@ -27,11 +27,12 @@ interface DecimalInputProps {
   onChange: (value: string) => void;
   placeholder?: string;
   ariaLabel?: string;
+  disabled?: boolean;
 }
 
 /** Text field for a decimal amount. It keeps what was typed (a comma works as
  *  the decimal separator) and marks itself invalid when it is not a number. */
-export function DecimalInput({ value, onChange, placeholder, ariaLabel }: DecimalInputProps) {
+export function DecimalInput({ value, onChange, placeholder, ariaLabel, disabled }: DecimalInputProps) {
   const invalid = parseDecimalInput(value) === undefined;
   return (
     <input
@@ -40,6 +41,7 @@ export function DecimalInput({ value, onChange, placeholder, ariaLabel }: Decima
       className={`${inputClass} ${invalid ? 'border-red-500' : ''}`}
       value={value}
       placeholder={placeholder}
+      disabled={disabled}
       aria-label={ariaLabel}
       aria-invalid={invalid}
       onChange={(e) => onChange(e.target.value)}

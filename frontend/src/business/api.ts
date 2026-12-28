@@ -31,19 +31,16 @@ export interface Rates {
   cost_window: number;
   note: string | null;
 }
-export type RatesUpdate = Partial<Omit<Rates, 'id' | 'created_at'>>;
+/** The filament and electricity prices are Bambuddy settings, not edited here. */
+export type RatesUpdate = Partial<Omit<Rates, 'id' | 'created_at' | 'filament_eur_per_kg' | 'energy_eur_per_kwh'>>;
 
-export interface SpoolPrice {
+export interface Spool {
   spool_id: number;
   material: string | null;
   color_name: string | null;
   brand: string | null;
-  label_weight: number;
-  archived: boolean;
-  roll_price: Dec | null;
-  roll_grams: number | null;
-  eur_per_kg: Dec | null;
-  source: 'roll_price' | 'upstream' | 'default';
+  eur_per_kg: Dec;
+  is_default_price: boolean;
 }
 
 export interface FilamentLine {
@@ -93,6 +90,8 @@ export interface Print {
 export interface FilamentIn {
   grams: Dec;
   material?: string | null;
+  color?: string | null;
+  spool_id?: number | null;
   eur_per_kg?: Dec | null;
 }
 
@@ -375,11 +374,7 @@ export const businessApi = {
   getRatesHistory: () => call<Rates[]>('/rates/history'),
   updateRates: (data: RatesUpdate) => call<Rates>('/rates', json('PUT', data)),
 
-  getSpoolPrices: (includeArchived: boolean) =>
-    call<SpoolPrice[]>(`/spool-prices${includeArchived ? '?include_archived=true' : ''}`),
-  setSpoolPrice: (spoolId: number, rollPrice: Dec, rollGrams: number | null) =>
-    call<SpoolPrice>(`/spool-prices/${spoolId}`, json('PUT', { roll_price: rollPrice, roll_grams: rollGrams })),
-  deleteSpoolPrice: (spoolId: number) => call<void>(`/spool-prices/${spoolId}`, { method: 'DELETE' }),
+  getSpools: () => call<Spool[]>('/spools'),
 
   getPrints: (filter: PrintFilter = {}) => {
     const params = new URLSearchParams();
@@ -390,6 +385,8 @@ export const businessApi = {
     return call<Print[]>(`/prints${qs ? `?${qs}` : ''}`);
   },
   importPrints: () => call<{ imported: number; prints: Print[] }>('/prints/import', { method: 'POST' }),
+  /** Copy new prints without being asked: leaves out the ones deleted here. */
+  syncPrints: () => call<{ imported: number }>('/prints/sync', { method: 'POST' }),
   createPrint: (data: ManualPrintIn) => call<Print>('/prints', json('POST', data)),
   deletePrint: (id: number) => call<void>(`/prints/${id}`, { method: 'DELETE' }),
   setAllocations: (id: number, allocations: AllocationIn[]) =>

@@ -7,12 +7,14 @@ import { Card } from '../../components/Card';
 import { useToast } from '../../contexts/ToastContext';
 import { businessApi, ROUNDING_RULES, type QuoteIn, type QuoteOut, type RoundingRule, type SavedQuote } from '../api';
 import { DecimalInput, Field, IntInput, Row, inputClass } from '../components/fields';
+import { SpoolSelect } from '../components/SpoolSelect';
 import { decimalToInput, formatDateTime, formatEur, formatPct, parseDecimalInput } from '../format';
 import { BUSINESS_NS } from '../i18n/register';
 
 const EMPTY = {
   grams: '',
   kgPrice: '',
+  spoolId: null as number | null, // where kgPrice came from
   minutes: '',
   piecesPerPlate: '1',
   quantity: '1',
@@ -26,7 +28,7 @@ const EMPTY = {
 export function QuoteTab() {
   const { t } = useTranslation(BUSINESS_NS);
   const { showToast } = useToast();
-  const rates = useQuery({ queryKey: ['business', 'rates'], queryFn: businessApi.getRates });
+  const rates = useQuery({ queryKey: ['business', 'rates'], queryFn: businessApi.getRates, refetchOnMount: 'always' });
   const queryClient = useQueryClient();
   const [form, setForm] = useState(EMPTY);
   const [shown, setShown] = useState<{ input: QuoteIn; result: QuoteOut } | null>(null);
@@ -56,6 +58,7 @@ export function QuoteTab() {
     setForm({
       grams: decimalToInput(i.grams_per_plate),
       kgPrice: decimalToInput(i.eur_per_kg),
+      spoolId: null,
       minutes: decimalToInput(i.print_minutes_per_plate),
       piecesPerPlate: String(i.pieces_per_plate),
       quantity: String(i.quantity),
@@ -67,7 +70,7 @@ export function QuoteTab() {
     setShown({ input: i, result: q.result });
   };
 
-  const set = (key: keyof typeof EMPTY) => (value: string) => setForm({ ...form, [key]: value });
+  const set = (key: Exclude<keyof typeof EMPTY, 'spoolId'>) => (value: string) => setForm({ ...form, [key]: value });
   const grams = parseDecimalInput(form.grams);
   const kgPrice = parseDecimalInput(form.kgPrice);
   const minutes = parseDecimalInput(form.minutes);
@@ -125,8 +128,14 @@ export function QuoteTab() {
           <Field label={t('quote.quantity')}>
             <IntInput value={form.quantity} onChange={set('quantity')} />
           </Field>
+          <Field label={t('spools.label')} help={t('quote.spoolHelp')}>
+            <SpoolSelect
+              value={form.spoolId}
+              onChange={(s) => setForm({ ...form, spoolId: s?.spool_id ?? null, kgPrice: decimalToInput(s?.eur_per_kg) })}
+            />
+          </Field>
           <Field label={t('quote.kgPrice')} help={r ? t('quote.kgPriceHelp', { value: decimalToInput(r.filament_eur_per_kg) }) : undefined}>
-            <DecimalInput value={form.kgPrice} onChange={set('kgPrice')} />
+            <DecimalInput value={form.kgPrice} onChange={(v) => setForm({ ...form, kgPrice: v, spoolId: null })} />
           </Field>
           <Field label={t('quote.labour')}>
             <DecimalInput value={form.labour} onChange={set('labour')} />
