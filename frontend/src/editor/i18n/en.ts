@@ -37,6 +37,11 @@ export default {
   duplicate: 'Duplicate',
   remove: 'Remove',
   filament: 'Filament',
+  purge: {
+    use: 'Use for purging',
+    hint: 'Takes the filament wasted on colour changes, so its colours come out mixed. Worth it if it is large and as tall as the part with colour changes. Needs the prime tower on and the same material.',
+    mark: 'purge',
+  },
   pick: 'Select a model to edit it.',
   position: 'Position (mm)',
   size: 'Size (mm)',

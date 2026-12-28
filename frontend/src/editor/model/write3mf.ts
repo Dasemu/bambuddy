@@ -115,9 +115,13 @@ export async function write3mf(
   );
   let id = 0;
   // Copies share their parts: written once, placed as many times as needed.
-  const written = new Map<Part[], { id: number; copies: number }>();
+  // A copy with settings of its own is an object of its own.
+  const written: { like: EditorObject; id: number; copies: number }[] = [];
   objects.forEach((object, index) => {
-    let entry = written.get(object.parts);
+    let entry = written.find(
+      ({ like }) =>
+        like.parts === object.parts && like.settings === object.settings && like.extruder === object.extruder,
+    );
     if (!entry) {
       const partIds = object.parts.map((part) => {
         id += 1;
@@ -127,8 +131,8 @@ export async function write3mf(
         return id;
       });
       id += 1;
-      entry = { id, copies: 0 };
-      written.set(object.parts, entry);
+      entry = { like: object, id, copies: 0 };
+      written.push(entry);
       model.write(
         `<object id="${id}" name="${escapeXml(object.name)}" type="model"><components>` +
           partIds.map((partId) => `<component objectid="${partId}"/>`).join('') +
