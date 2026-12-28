@@ -70,7 +70,7 @@ your LAN or reverse proxy; nothing has to be exposed to the internet.
 
 ## Deploying a new version
 
-- From the app: Negocio → Tarifas → "Actualizar el servidor" (deploys
+- From the app: Ajustes → Actualizaciones → "Actualizar el servidor" (deploys
   `main`). Same as `POST /api/v1/business/system/deploy` with
   `{"ref": "main"}` (admin, authentication on); `GET` on the same path shows
   the status and the last log.

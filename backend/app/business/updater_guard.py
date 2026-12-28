@@ -1,8 +1,11 @@
-"""ASGI middleware that refuses the upstream in-app updater.
+"""ASGI middleware that turns off the upstream in-app updater.
 
 Upstream's ``POST /updates/apply`` resets the checkout to an upstream release
 tag, which would silently drop every fork change. The fork deploys through
 ``/business/system/deploy`` instead (see deploy.py and deploy/fork/).
+
+``GET /updates/check`` answers "nothing new", whatever the ``check_updates`` setting
+says (a restored backup can turn it on), so upstream's versions are never offered.
 """
 
 import json
@@ -10,7 +13,7 @@ import json
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from backend.app.business.config import block_upstream_updater
-from backend.app.core.config import settings as app_settings
+from backend.app.core.config import APP_VERSION, settings as app_settings
 
 BLOCKED_DETAIL = (
     "This is a fork of Bambuddy: the upstream updater is disabled because it would "
@@ -19,30 +22,33 @@ BLOCKED_DETAIL = (
 
 
 class UpstreamUpdaterGuard:
-    """Answers 409 to the upstream update endpoint while the block is on."""
+    """While the block is on, answers 409 to upstream's update and "nothing new" to its check."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
-        self.blocked_path = f"{app_settings.api_prefix}/updates/apply"
+        prefix = f"{app_settings.api_prefix}/updates"
+        self.answers = {
+            ("POST", f"{prefix}/apply"): (409, {"detail": BLOCKED_DETAIL}),
+            ("GET", f"{prefix}/check"): (
+                200,
+                {
+                    "update_available": False,
+                    "current_version": APP_VERSION,
+                    "latest_version": None,
+                    "message": "Update checks are disabled",
+                },
+            ),
+        }
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (
-            scope["type"] == "http"
-            and scope.get("method") == "POST"
-            and scope.get("path", "").rstrip("/") == self.blocked_path
-            and block_upstream_updater()
-        ):
-            body = json.dumps({"detail": BLOCKED_DETAIL}).encode()
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": 409,
-                    "headers": [
-                        (b"content-type", b"application/json"),
-                        (b"content-length", str(len(body)).encode()),
-                    ],
-                }
-            )
-            await send({"type": "http.response.body", "body": body})
+        answer = None
+        if scope["type"] == "http":
+            answer = self.answers.get((scope.get("method", ""), scope.get("path", "").rstrip("/")))
+        if answer is None or not block_upstream_updater():
+            await self.app(scope, receive, send)
             return
-        await self.app(scope, receive, send)
+        status, content = answer
+        body = json.dumps(content).encode()
+        headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
+        await send({"type": "http.response.start", "status": status, "headers": headers})
+        await send({"type": "http.response.body", "body": body})

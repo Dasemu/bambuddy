@@ -69,10 +69,10 @@ not listed here stops the weekly sync for a human to look at.
 | `frontend/src/components/ModelViewerModal.tsx` | Optional `extraActions` prop shown before the slicer button, marked `fork:` |
 | `frontend/src/components/spool-form/AdditionalSection.tsx` | One import and `<RollPriceField>` after the cost per kg, each marked `fork:` |
 | `frontend/src/api/client.ts` | `updateAPIKey` and its type, marked `fork:` |
-| `frontend/src/pages/SettingsPage.tsx` | API Keys tab: edit button, business permissions in the create form and their badge, marked `fork:` |
+| `frontend/src/pages/SettingsPage.tsx` | API Keys tab: edit button, business permissions in the create form and their badge. `<UpdaterSlot>` around upstream's updater, which shows the fork's instead. Marked `fork:` |
 | `frontend/src/pages/FileManagerPage.tsx` | "Edit in 3D" in a file's menu and in its 3D preview, marked `fork:` |
 | `frontend/scripts/check-i18n-parity.mjs` | Check 5 (keys used in code exist in `en.ts`) skips `src/business/` and `src/editor/`, whose keys live in their own namespaces and are checked by their own `__tests__/i18n.test.ts` |
-| `frontend/vitest.config.ts` | One extra setup file, `src/business/testing/hideFromUpstreamTests.ts`, that leaves the fork's entries out of the sidebar in upstream's tests (they list the whole sidebar) |
+| `frontend/vitest.config.ts` | One extra setup file, `src/business/testing/hideFromUpstreamTests.ts`, that leaves the fork's entries out of the sidebar in upstream's tests (they list the whole sidebar) and keeps upstream's updater in Settings |
 
 The frontend's i18n namespace is registered from `frontend/src/business/`
 itself (`i18n/register.ts`), so `frontend/src/i18n/index.ts` and the upstream
@@ -85,9 +85,13 @@ Upstream's in-app updater (`POST /api/v1/updates/apply`) runs
 upstream. With `FORK_BLOCK_UPSTREAM_UPDATER=true` (always set by the fork
 deploy scripts):
 
-- `backend/app/business/updater_guard.py` answers `409` to that endpoint;
+- `backend/app/business/updater_guard.py` answers `409` to that endpoint, and
+  "nothing new" to `GET /api/v1/updates/check`;
 - `business_startup()` sets the upstream setting `check_updates` to `false`,
   so no "update available" banner offers upstream releases.
+
+Settings shows the fork's updater (`business/components/ForkUpdater.tsx`) where
+upstream's was, whatever the flag says.
 
 On the fork's Windows installer the flag defaults to on (there is no `.env`
 to write it into): upstream's check there would offer upstream's installer,

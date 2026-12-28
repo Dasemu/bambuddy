@@ -6,6 +6,7 @@ import { api } from '../api/client';
 import { ApiKeyAccessBadge, ApiKeyAccessFields } from '../business/components/ApiKeyAccessFields'; // fork:
 import { NO_ACCESS, useGrantBusinessAccess } from '../business/components/apiKeyAccess'; // fork:
 import { EditApiKeyButton } from '../business/components/EditApiKeyButton'; // fork:
+import { UpdaterSlot } from '../business/components/ForkUpdater'; // fork:
 import { useAuth } from '../contexts/AuthContext';
 import { formatDateOnly } from '../utils/date';
 import { getCurrencySymbol, SUPPORTED_CURRENCIES } from '../utils/currency';
@@ -3092,6 +3093,7 @@ export function SettingsPage() {
               <div className="border-t border-bambu-dark-tertiary pt-4">
                 <p className="text-xs font-medium text-bambu-gray uppercase tracking-wider mb-4">{t('settings.bambuddySoftware')}</p>
               </div>
+              <UpdaterSlot>{/* fork: ours, instead of what is inside */}
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-white">{t('settings.checkForUpdatesLabel')}</p>
@@ -3282,6 +3284,7 @@ export function SettingsPage() {
                   </p>
                 ) : null}
               </div>
+              </UpdaterSlot>
               <div className="border-t border-bambu-dark-tertiary pt-4">
                 <p className="text-xs font-medium text-bambu-gray uppercase tracking-wider mb-4">{t('announcements.title')}</p>
               </div>

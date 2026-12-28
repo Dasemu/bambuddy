@@ -1,17 +1,23 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '../../components/Button';
-import { Card } from '../../components/Card';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import { useToast } from '../../contexts/ToastContext';
 import { businessApi } from '../api';
 import { formatDateTime } from '../format';
 import { BUSINESS_NS } from '../i18n/register';
 
-/** Button for the fork's deploy endpoint, with the last deploy's state. */
-export function DeployCard() {
+/** Stands where Settings shows upstream's updater, passed as children and never
+ *  rendered: upstream's versions would replace the fork. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function UpdaterSlot(_props: { children: ReactNode }) {
+  return <ForkUpdater />;
+}
+
+/** Updates the server to the fork's latest version, with the last update's state. */
+export function ForkUpdater() {
   const { t } = useTranslation(BUSINESS_NS);
   const { showToast } = useToast();
   const [confirming, setConfirming] = useState(false);
@@ -40,8 +46,8 @@ export function DeployCard() {
   const log = Array.isArray(data?.log_tail) ? data.log_tail.join('\n') : (data?.log_tail ?? '');
 
   return (
-    <Card className="p-4 space-y-3 lg:col-span-2">
-      <h3 className="font-semibold text-white">{t('deploy.title')}</h3>
+    <div className="space-y-3">
+      <p className="text-white">{t('deploy.title')}</p>
       <p className="text-sm text-bambu-gray">{t(data?.platform === 'windows' ? 'deploy.helpWindows' : 'deploy.help')}</p>
       {data?.installed?.tag && (
         <p className="text-xs text-bambu-gray-light">{t('deploy.installed', { tag: data.installed.tag })}</p>
@@ -80,6 +86,6 @@ export function DeployCard() {
           onCancel={() => setConfirming(false)}
         />
       )}
-    </Card>
+    </div>
   );
 }
