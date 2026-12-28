@@ -10,20 +10,71 @@ written to work on both SQLite and PostgreSQL.
 """
 
 import logging
+import math
 from collections.abc import Awaitable, Callable
 
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from backend.app.business import models
+from backend.app.business.money import quantize_unit
 from backend.app.core.database import Base
 
 logger = logging.getLogger(__name__)
 
 Step = Callable[[AsyncConnection], Awaitable[None]]
 
+
+async def _prices_to_upstream(conn: AsyncConnection) -> None:
+    """Step 2: one place per price. Copies what was entered in the module to Bambuddy.
+
+    - Roll prices go to the spool's ``cost_per_kg``.
+    - The default filament and electricity prices go to upstream's settings,
+      if they were edited in the module after being seeded from there.
+
+    The module's prices win because its costs were computed with them. What
+    they replace is logged.
+    """
+    from backend.app.core.db_dialect import upsert_setting
+    from backend.app.models.settings import Settings
+    from backend.app.models.spool import Spool
+
+    price = models.BizSpoolPrice
+    rows = await conn.execute(
+        select(price.spool_id, price.roll_price, price.roll_grams, Spool.cost_per_kg).join(
+            Spool, Spool.id == price.spool_id
+        )
+    )
+    for spool_id, roll_price, roll_grams, old in rows.all():
+        if roll_grams <= 0:
+            continue
+        new = float(quantize_unit(roll_price / roll_grams * 1000))
+        if old is not None and math.isclose(old, new, abs_tol=0.00005):
+            continue
+        logger.info("Fork: spool %s cost per kg %s -> %s", spool_id, old, new)
+        await conn.execute(update(Spool).where(Spool.id == spool_id).values(cost_per_kg=new))
+
+    rate = models.BizRateSet
+    columns = select(rate.filament_eur_per_kg, rate.energy_eur_per_kwh)
+    first = (await conn.execute(columns.order_by(rate.id).limit(1))).first()
+    last = (await conn.execute(columns.order_by(rate.id.desc()).limit(1))).first()
+    if first is None or last is None:
+        return
+    settings = dict((await conn.execute(select(Settings.key, Settings.value))).tuples().all())
+    for key, seeded, value in (
+        ("default_filament_cost", first.filament_eur_per_kg, last.filament_eur_per_kg),
+        ("energy_cost_per_kwh", first.energy_eur_per_kwh, last.energy_eur_per_kwh),
+    ):
+        if value == seeded:
+            continue
+        if key == "energy_cost_per_kwh" and settings.get("energy_price_source") == "homeassistant":
+            continue  # a sensor sets it
+        logger.info("Fork: setting %s %s -> %s", key, settings.get(key), value)
+        await upsert_setting(conn, Settings, key, str(float(value)))
+
+
 # version -> step. Version 1 is the initial schema, created by create_all.
-STEPS: dict[int, Step] = {}
+STEPS: dict[int, Step] = {2: _prices_to_upstream}
 
 CURRENT_VERSION = max([1, *STEPS])
 

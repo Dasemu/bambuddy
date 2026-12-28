@@ -1,14 +1,16 @@
+import { useEffect } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Boxes, Calculator, LayoutDashboard, Disc3, Package, Printer, ShoppingCart, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { Boxes, Calculator, LayoutDashboard, Package, Printer, ShoppingCart, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { businessApi } from './api';
 import { BUSINESS_NS } from './i18n/register';
 import { DashboardTab } from './pages/DashboardTab';
 import { PrintsTab } from './pages/PrintsTab';
 import { ProductsTab } from './pages/ProductsTab';
 import { QuoteTab } from './pages/QuoteTab';
 import { RatesTab } from './pages/RatesTab';
-import { RollsTab } from './pages/RollsTab';
 import { SalesTab } from './pages/SalesTab';
 import { StockTab } from './pages/StockTab';
 
@@ -19,7 +21,6 @@ const TABS: { path: string; icon: LucideIcon; label: string }[] = [
   { path: 'sales', icon: ShoppingCart, label: 'tabs.sales' },
   { path: 'stock', icon: Boxes, label: 'tabs.stock' },
   { path: 'quote', icon: Calculator, label: 'tabs.quote' },
-  { path: 'rolls', icon: Disc3, label: 'tabs.rolls' },
   { path: 'rates', icon: SlidersHorizontal, label: 'tabs.rates' },
 ];
 
@@ -32,6 +33,18 @@ const BASE = '/business';
 export function BusinessPage() {
   const { t } = useTranslation(BUSINESS_NS);
   const { isAdmin } = useAuth();
+  const queryClient = useQueryClient();
+  // Bring in new prints on opening. A failure is not shown: the Prints tab has
+  // a button that does the same and reports it.
+  const { mutate: syncPrints } = useMutation({
+    mutationFn: businessApi.syncPrints,
+    onSuccess: ({ imported }) => {
+      if (imported) void queryClient.invalidateQueries({ queryKey: ['business'] });
+    },
+  });
+  useEffect(() => {
+    if (isAdmin) syncPrints();
+  }, [isAdmin, syncPrints]);
 
   if (!isAdmin) return <div className="p-4 md:p-8 text-bambu-gray">{t('adminOnly')}</div>;
 
@@ -62,7 +75,8 @@ export function BusinessPage() {
         <Route path="sales" element={<SalesTab />} />
         <Route path="stock" element={<StockTab />} />
         <Route path="quote" element={<QuoteTab />} />
-        <Route path="rolls" element={<RollsTab />} />
+        {/* Spool prices are set in the inventory. */}
+        <Route path="rolls" element={<Navigate to="/inventory" replace />} />
         <Route path="rates" element={<RatesTab />} />
         <Route path="*" element={<Navigate to={`${BASE}/dashboard`} replace />} />
       </Routes>

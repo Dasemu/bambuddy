@@ -1,4 +1,9 @@
-"""Versioned rates: the newest row of biz_rate_set is in force."""
+"""Versioned rates: the newest row of biz_rate_set is in force.
+
+The default filament price and the electricity price belong to upstream's
+settings (Settings > Cost tracking). The module never edits them: a change
+there adds a new version here the next time the rates are read.
+"""
 
 from decimal import Decimal
 
@@ -9,9 +14,11 @@ from backend.app.business.costing import Rates, RoundingRule
 from backend.app.business.models import BizRateSet
 from backend.app.business.money import quantize_unit, to_decimal
 
+# Our field -> the upstream setting that holds it.
+UPSTREAM_FIELDS = {"filament_eur_per_kg": "default_filament_cost", "energy_eur_per_kwh": "energy_cost_per_kwh"}
+
+# Rates edited in the module.
 RATE_FIELDS = (
-    "filament_eur_per_kg",
-    "energy_eur_per_kwh",
     "printer_power_kw",
     "machine_eur_per_hour",
     "labour_eur_per_hour",
@@ -40,27 +47,36 @@ async def _upstream_default(db: AsyncSession, key: str, fallback: Decimal) -> De
 
 
 async def current_rate_set(db: AsyncSession) -> BizRateSet:
-    """The rates in force. The first call seeds them from upstream settings."""
+    """The rates in force, with upstream's current filament and electricity prices.
+
+    Adds a version when there is none yet, or when a price changed upstream.
+    """
     row = (await db.execute(select(BizRateSet).order_by(BizRateSet.id.desc()).limit(1))).scalar_one_or_none()
-    if row is not None:
+    upstream = {field: await _upstream_default(db, key, DEFAULTS[field]) for field, key in UPSTREAM_FIELDS.items()}
+    if row is None:
+        row = BizRateSet(
+            **{**DEFAULTS, **upstream},
+            rounding_rule=RoundingRule.END_90.value,
+            cost_window=5,
+            note="Tarifas iniciales",
+        )
+    elif any(getattr(row, field) != value for field, value in upstream.items()):
+        row = BizRateSet(**{**_values(row), **upstream}, note="Cambio de precios en los ajustes de Bambuddy")
+    else:
         return row
-    values = dict(DEFAULTS)
-    values["filament_eur_per_kg"] = await _upstream_default(
-        db, "default_filament_cost", DEFAULTS["filament_eur_per_kg"]
-    )
-    values["energy_eur_per_kwh"] = await _upstream_default(db, "energy_cost_per_kwh", DEFAULTS["energy_eur_per_kwh"])
-    row = BizRateSet(**values, rounding_rule=RoundingRule.END_90.value, cost_window=5, note="Initial rates")
     db.add(row)
     await db.flush()
     return row
 
 
+def _values(row: BizRateSet) -> dict:
+    return {f: getattr(row, f) for f in (*UPSTREAM_FIELDS, *RATE_FIELDS, "rounding_rule", "cost_window")}
+
+
 async def update_rates(db: AsyncSession, changes: dict) -> BizRateSet:
     """Add a new version with ``changes`` applied over the current one."""
     current = await current_rate_set(db)
-    values = {f: getattr(current, f) for f in RATE_FIELDS}
-    values["rounding_rule"] = current.rounding_rule
-    values["cost_window"] = current.cost_window
+    values = _values(current)
     for key, value in changes.items():
         if value is None or key == "note":
             continue

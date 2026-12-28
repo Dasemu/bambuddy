@@ -10,7 +10,8 @@ that adds a business module (costs, products, prices, stock and sales for
   upstream `main`, betas (`b1`) or daily builds.
 - Fork code lives in its own directories (below). Upstream files are touched as
   little as possible, and every touched file is listed here.
-- Never alter upstream tables. Fork tables use the `biz_` prefix.
+- Never alter upstream tables, and do not store a value upstream already has:
+  read it from there. Fork tables use the `biz_` prefix.
 - Reuse upstream data, auth, UI components and i18n. Keep upstream code style.
 - UI strings of the module are in Castilian Spanish; code, comments, docs and
   commits are in English. Commits follow Conventional Commits.
@@ -38,6 +39,7 @@ not listed here stops the weekly sync for a human to look at.
 - `.env.example`
 - `frontend/src/App.tsx`
 - `frontend/src/components/Layout.tsx`
+- `frontend/src/components/spool-form/AdditionalSection.tsx`
 - `frontend/scripts/check-i18n-parity.mjs`
 - `frontend/vitest.config.ts`
 <!-- touched-files:end -->
@@ -48,6 +50,7 @@ not listed here stops the weekly sync for a human to look at.
 | `.env.example` | Fork section appended at the end |
 | `frontend/src/App.tsx` | One lazy page import and one `business/*` route, each marked `fork:` |
 | `frontend/src/components/Layout.tsx` | One import and `...businessNavItems` after the Stats entry, each marked `fork:` |
+| `frontend/src/components/spool-form/AdditionalSection.tsx` | One import and `<RollPriceField>` after the cost per kg, each marked `fork:` |
 | `frontend/scripts/check-i18n-parity.mjs` | Check 5 (keys used in code exist in `en.ts`) skips `src/business/`, whose keys live in its own namespace and are checked by `src/business/__tests__/i18n.test.ts` |
 | `frontend/vitest.config.ts` | One extra setup file, `src/business/testing/hideFromUpstreamTests.ts`, that leaves the business entry out of the sidebar in upstream's tests (they list the whole sidebar) |
 

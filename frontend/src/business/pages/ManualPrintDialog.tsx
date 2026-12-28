@@ -4,17 +4,21 @@ import { useTranslation } from 'react-i18next';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '../../components/Button';
 import { useToast } from '../../contexts/ToastContext';
-import { businessApi, PRINT_STATUSES, type ManualPrintIn, type PrintStatus } from '../api';
+import { businessApi, PRINT_STATUSES, type ManualPrintIn, type PrintStatus, type Spool } from '../api';
 import { Dialog } from '../components/Dialog';
 import { DecimalInput, Field, IntInput, inputClass } from '../components/fields';
-import { nowLocal, parseDecimalInput } from '../format';
+import { SpoolSelect } from '../components/SpoolSelect';
+import { decimalToInput, nowLocal, parseDecimalInput } from '../format';
 import { BUSINESS_NS } from '../i18n/register';
 
 interface FilamentDraft {
   grams: string;
   material: string;
   kgPrice: string;
+  spool: Spool | null; // gives the material and the price
 }
+
+const EMPTY_LINE: FilamentDraft = { grams: '', material: 'PLA', kgPrice: '', spool: null };
 
 /** A print Bambuddy did not record, entered by hand. */
 export function ManualPrintDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
@@ -26,7 +30,7 @@ export function ManualPrintDialog({ onClose, onSaved }: { onClose: () => void; o
   const [minutes, setMinutes] = useState('');
   const [energy, setEnergy] = useState('');
   const [notes, setNotes] = useState('');
-  const [filaments, setFilaments] = useState<FilamentDraft[]>([{ grams: '', material: 'PLA', kgPrice: '' }]);
+  const [filaments, setFilaments] = useState<FilamentDraft[]>([EMPTY_LINE]);
 
   const save = useMutation({
     mutationFn: (data: ManualPrintIn) => businessApi.createPrint(data),
@@ -37,7 +41,7 @@ export function ManualPrintDialog({ onClose, onSaved }: { onClose: () => void; o
     onError: (e: Error) => showToast(t('common.error', { message: e.message }), 'error'),
   });
 
-  const lines = filaments.map((f) => ({ grams: parseDecimalInput(f.grams), kg: parseDecimalInput(f.kgPrice), material: f.material }));
+  const lines = filaments.map((f) => ({ grams: parseDecimalInput(f.grams), kg: parseDecimalInput(f.kgPrice), material: f.material, spool: f.spool }));
   const energyValue = parseDecimalInput(energy);
   const valid =
     name.trim() !== '' &&
@@ -56,7 +60,11 @@ export function ManualPrintDialog({ onClose, onSaved }: { onClose: () => void; o
       duration_minutes: Number(minutes),
       energy_kwh: energyValue,
       notes: notes.trim() || null,
-      filaments: lines.map((l) => ({ grams: l.grams as string, material: l.material.trim() || null, eur_per_kg: l.kg ?? null })),
+      filaments: lines.map((l) =>
+        l.spool
+          ? { grams: l.grams as string, material: l.spool.material, color: l.spool.color_name, spool_id: l.spool.spool_id }
+          : { grams: l.grams as string, material: l.material.trim() || null, eur_per_kg: l.kg ?? null },
+      ),
     });
   };
 
@@ -105,14 +113,17 @@ export function ManualPrintDialog({ onClose, onSaved }: { onClose: () => void; o
         <div className="text-sm text-bambu-gray-light">{t('prints.filaments')}</div>
         {filaments.map((f, i) => (
           <div key={i} className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2 items-end">
+            <Field label={t('spools.label')} className="col-span-full">
+              <SpoolSelect value={f.spool?.spool_id ?? null} onChange={(spool) => setLine(i, { spool })} />
+            </Field>
             <Field label={t('prints.filamentGrams')}>
               <DecimalInput value={f.grams} onChange={(v) => setLine(i, { grams: v })} />
             </Field>
             <Field label={t('prints.filamentMaterial')}>
-              <input className={inputClass} value={f.material} maxLength={50} onChange={(e) => setLine(i, { material: e.target.value })} />
+              <input className={inputClass} value={f.spool ? (f.spool.material ?? '') : f.material} disabled={!!f.spool} maxLength={50} onChange={(e) => setLine(i, { material: e.target.value })} />
             </Field>
             <Field label={t('prints.filamentKgPrice')}>
-              <DecimalInput value={f.kgPrice} onChange={(v) => setLine(i, { kgPrice: v })} />
+              <DecimalInput value={f.spool ? decimalToInput(f.spool.eur_per_kg) : f.kgPrice} disabled={!!f.spool} onChange={(v) => setLine(i, { kgPrice: v })} />
             </Field>
             <Button
               variant="ghost"
@@ -130,7 +141,7 @@ export function ManualPrintDialog({ onClose, onSaved }: { onClose: () => void; o
           variant="ghost"
           size="sm"
           disabled={filaments.length >= 16}
-          onClick={() => setFilaments([...filaments, { grams: '', material: 'PLA', kgPrice: '' }])}
+          onClick={() => setFilaments([...filaments, EMPTY_LINE])}
         >
           <Plus className="w-4 h-4" />
           {t('prints.addFilament')}

@@ -49,9 +49,8 @@ describe('business i18n', () => {
     expect(missing).toEqual([]);
   });
 
-  it('defines every key built from a status, rule or source', () => {
+  it('defines every key built from a status or rule', () => {
     for (const s of ['completed', 'failed', 'cancelled']) expect(enKeys.has(`status.${s}`)).toBe(true);
     for (const r of ['none', 'up_0_50', 'up_1', 'end_90', 'end_95']) expect(enKeys.has(`rounding.${r}`)).toBe(true);
-    for (const s of ['roll_price', 'upstream', 'default']) expect(enKeys.has(`rolls.source.${s}`)).toBe(true);
   });
 });

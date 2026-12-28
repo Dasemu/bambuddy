@@ -30,7 +30,11 @@ class BizSchemaVersion(Base):
 
 
 class BizRateSet(Base):
-    """One immutable version of the rates. Editing the rates adds a row."""
+    """One immutable version of the rates. Editing the rates adds a row.
+
+    The filament and electricity prices are copies of upstream's settings
+    (see services/rates.py), kept here so past records can show them.
+    """
 
     __tablename__ = "biz_rate_set"
 
@@ -48,7 +52,11 @@ class BizRateSet(Base):
 
 
 class BizSpoolPrice(Base):
-    """What a roll cost in total (as paid, VAT included), per upstream spool."""
+    """Retired: roll prices entered before spool prices moved to the inventory.
+
+    Schema step 2 copied them to upstream's ``spool.cost_per_kg``, the only
+    price in use. The rows stay as a record of what was entered.
+    """
 
     __tablename__ = "biz_spool_price"
 
@@ -100,6 +108,15 @@ class BizPrint(Base):
     def is_expense(self) -> bool:
         """Failed and cancelled prints are a general expense, not product cost."""
         return self.status != "completed"
+
+
+class BizSkippedPrint(Base):
+    """A Bambuddy print deleted from the module, so the automatic copy leaves it out."""
+
+    __tablename__ = "biz_skipped_print"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    print_log_entry_id: Mapped[int] = mapped_column(Integer, unique=True)  # upstream print_log_entries.id
 
 
 class BizPrintFilament(Base):

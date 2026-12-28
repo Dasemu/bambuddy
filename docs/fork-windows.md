@@ -31,7 +31,8 @@ business module goes until the fork's installer is run again.
    [fork-install.md → Printer](fork-install.md#printer-bambu-lab-p1s).
 6. Print something small, then in Negocio → Impresiones press "Importar de
    Bambuddy": the print must appear with its grams and cost.
-7. In Negocio → Rollos enter the price of each roll, and check the rates in
+7. In Filamento enter the price of each roll (spool → Color y coste), in
+   Ajustes the default filament and electricity prices, and check the rest in
    Negocio → Tarifas.
 
 ## Updating

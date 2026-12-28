@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
+const api = vi.hoisted(() => ({ syncPrints: vi.fn(() => Promise.resolve({ imported: 0 })) }));
+vi.mock('../api', () => ({ businessApi: api }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ isAdmin: true }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 for (const [file, name] of [
@@ -11,7 +14,6 @@ for (const [file, name] of [
   ['SalesTab', 'SalesTab'],
   ['StockTab', 'StockTab'],
   ['QuoteTab', 'QuoteTab'],
-  ['RollsTab', 'RollsTab'],
   ['RatesTab', 'RatesTab'],
 ]) {
   vi.doMock(`../pages/${file}`, () => ({ [name]: () => <div data-testid="tab">{name}</div> }));
@@ -24,12 +26,15 @@ function Where() {
 async function renderAt(path: string) {
   const { BusinessPage } = await import('../BusinessPage');
   render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="business/*" element={<BusinessPage />} />
-      </Routes>
-      <Where />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="business/*" element={<BusinessPage />} />
+          <Route path="*" element={null} />
+        </Routes>
+        <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -48,6 +53,18 @@ describe('business tabs', () => {
     fireEvent.click(screen.getByText('tabs.rates'));
     expect(screen.getByTestId('path').textContent).toBe('/business/rates');
     expect(screen.getByTestId('tab').textContent).toBe('RatesTab');
+  });
+
+  it('copies new prints once on opening, not on every tab', async () => {
+    api.syncPrints.mockClear();
+    await renderAt('/business/dashboard');
+    fireEvent.click(screen.getByText('tabs.products'));
+    await waitFor(() => expect(api.syncPrints).toHaveBeenCalledTimes(1));
+  });
+
+  it('sends the old rolls tab to the inventory', async () => {
+    await renderAt('/business/rolls');
+    expect(screen.getByTestId('path').textContent).toBe('/inventory');
   });
 
   it('sends unknown tabs to the dashboard', async () => {
