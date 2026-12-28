@@ -7,7 +7,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { businessApi, type AllocationIn, type Print } from '../api';
 import { Dialog } from '../components/Dialog';
 import { DecimalInput, Field, IntInput, Row, inputClass } from '../components/fields';
-import { decimalToInput, formatEur, parseDecimalInput } from '../format';
+import { decimalToInput, formatDecimal, formatEur, parseDecimalInput } from '../format';
 import { BUSINESS_NS } from '../i18n/register';
 
 interface Line {
@@ -23,6 +23,8 @@ export function AllocationDialog({ print, onClose, onSaved }: { print: Print; on
   const { t } = useTranslation(BUSINESS_NS);
   const { showToast } = useToast();
   const products = useQuery({ queryKey: ['business', 'products', false], queryFn: () => businessApi.getProducts(false) });
+  // Nothing good comes out of a failed print.
+  const emptyLine: Line = { productId: '', good: print.is_expense ? '0' : '1', rejected: print.is_expense ? '1' : '0', grams: '' };
   const [current, setCurrent] = useState<Print>(print);
   const [lines, setLines] = useState<Line[]>(() =>
     print.allocations.length
@@ -32,11 +34,16 @@ export function AllocationDialog({ print, onClose, onSaved }: { print: Print; on
           rejected: String(a.rejected),
           grams: decimalToInput(a.grams_override),
         }))
-      : [{ productId: '', good: '1', rejected: '0', grams: '' }],
+      : [emptyLine],
   );
 
+  const [personal, setPersonal] = useState(
+    !print.unallocated && Number(print.personal_grams) > 0 ? decimalToInput(print.personal_grams) : '',
+  );
+  const personalGrams = parseDecimalInput(personal);
+
   const save = useMutation({
-    mutationFn: (data: AllocationIn[]) => businessApi.setAllocations(print.id, data),
+    mutationFn: (data: AllocationIn[]) => businessApi.setAllocations(print.id, data, personalGrams ?? '0'),
     onSuccess: (updated) => {
       setCurrent(updated);
       onSaved();
@@ -48,6 +55,8 @@ export function AllocationDialog({ print, onClose, onSaved }: { print: Print; on
   const isCount = (v: string) => /^\d+$/.test(v.trim());
   const ids = lines.map((l) => l.productId);
   const valid =
+    personalGrams !== undefined &&
+    (!lines.length || Number(personalGrams ?? 0) === 0 || Number(personalGrams) < Number(print.total_grams)) &&
     lines.every(
       (l) =>
         l.productId !== '' &&
@@ -106,16 +115,18 @@ export function AllocationDialog({ print, onClose, onSaved }: { print: Print; on
                 variant="ghost"
                 size="sm"
                 aria-label={t('common.delete')}
-                disabled={lines.length === 1}
+                disabled={lines.length === 1 && !current.allocations.length}
                 onClick={() => setLines(lines.filter((_, j) => j !== i))}
               >
                 <Trash2 className="w-4 h-4" />
               </Button>
             </div>
             <div className="grid grid-cols-3 gap-2">
-              <Field label={t('allocation.good')}>
-                <IntInput value={line.good} onChange={(v) => setLine(i, { good: v })} />
-              </Field>
+              {!print.is_expense && (
+                <Field label={t('allocation.good')}>
+                  <IntInput value={line.good} onChange={(v) => setLine(i, { good: v })} />
+                </Field>
+              )}
               <Field label={t('allocation.rejected')}>
                 <IntInput value={line.rejected} onChange={(v) => setLine(i, { rejected: v })} />
               </Field>
@@ -132,10 +143,15 @@ export function AllocationDialog({ print, onClose, onSaved }: { print: Print; on
           </div>
         );
       })}
-      <Button variant="ghost" size="sm" onClick={() => setLines([...lines, { productId: '', good: '1', rejected: '0', grams: '' }])}>
+      <Button variant="ghost" size="sm" onClick={() => setLines([...lines, emptyLine])}>
         <Plus className="w-4 h-4" />
         {t('allocation.addProduct')}
       </Button>
+      {lines.length > 0 && (
+        <Field label={t('allocation.personal', { total: formatDecimal(print.total_grams, 1) })} help={t('allocation.personalHelp')}>
+          <DecimalInput value={personal} onChange={setPersonal} />
+        </Field>
+      )}
     </Dialog>
   );
 }

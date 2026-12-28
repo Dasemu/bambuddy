@@ -6,15 +6,20 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import { useToast } from '../../contexts/ToastContext';
-import { businessApi, type Print, type PrintFilter } from '../api';
+import { businessApi, type Print, type PrintFilter, type SettlingPrint } from '../api';
 import { Row } from '../components/fields';
-import { formatDateTime, formatDecimal, formatDuration, formatEur } from '../format';
+import { PRINT_SYNC_KEY, usePrintSync } from '../components/usePrintSync';
+import { formatDateTime, formatDecimal, formatDuration, formatEur, formatTime } from '../format';
 import { BUSINESS_NS } from '../i18n/register';
 import { AllocationDialog } from './AllocationDialog';
 import { ManualPrintDialog } from './ManualPrintDialog';
 
 type FilterKey = 'all' | 'unallocated' | 'expense';
-const FILTERS: Record<FilterKey, PrintFilter> = { all: {}, unallocated: { unallocated: true }, expense: { expense: true } };
+const FILTERS: Record<FilterKey, PrintFilter> = {
+  all: {},
+  unallocated: { unallocated: true },
+  expense: { expense: true },
+};
 const FILTER_LABELS: Record<FilterKey, string> = {
   all: 'prints.filterAll',
   unallocated: 'prints.filterUnallocated',
@@ -32,6 +37,8 @@ export function PrintsTab() {
   const [deleting, setDeleting] = useState<Print | null>(null);
   const prints = useQuery({ queryKey: ['business', 'prints', filter], queryFn: () => businessApi.getPrints(FILTERS[filter]) });
 
+  const settling = usePrintSync().data?.settling ?? [];
+
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['business'] });
   const onError = (e: Error) => showToast(t('common.error', { message: e.message }), 'error');
   const importPrints = useMutation({
@@ -39,6 +46,7 @@ export function PrintsTab() {
     onSuccess: (result) => {
       showToast(result.imported ? t('prints.imported', { count: result.imported }) : t('prints.importedNone'), 'success');
       refresh();
+      void queryClient.invalidateQueries({ queryKey: PRINT_SYNC_KEY });
     },
     onError,
   });
@@ -79,9 +87,10 @@ export function PrintsTab() {
       </div>
 
       {prints.isLoading && <p className="text-bambu-gray">{t('common.loading')}</p>}
-      {prints.data?.length === 0 && <p className="text-bambu-gray">{t('prints.empty')}</p>}
+      {prints.data?.length === 0 && !settling.length && <p className="text-bambu-gray">{t('prints.empty')}</p>}
 
       <div className="grid gap-3 md:grid-cols-2">
+        {filter === 'all' && settling.map((print) => <SettlingCard key={print.print_log_entry_id} print={print} />)}
         {prints.data?.map((print) => (
           <PrintCard key={print.id} print={print} onAllocate={() => setAllocating(print)} onDelete={() => setDeleting(print)} />
         ))}
@@ -111,6 +120,27 @@ const STATUS_STYLE: Record<string, string> = {
   cancelled: 'bg-yellow-500/20 text-yellow-400',
 };
 
+/** A print that just ended, until its cost is final and it is copied. */
+function SettlingCard({ print }: { print: SettlingPrint }) {
+  const { t } = useTranslation(BUSINESS_NS);
+  return (
+    <Card className="p-4 space-y-2">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="font-medium text-white truncate">{print.name}</div>
+          <div className="text-xs text-bambu-gray">
+            {formatDateTime(print.started_at)} · {formatDuration(print.duration_seconds)} ·{' '}
+            {t('common.grams', { value: formatDecimal(print.total_grams, 1) })}
+          </div>
+        </div>
+        <span className={`shrink-0 px-2 py-0.5 rounded text-xs ${STATUS_STYLE[print.status] ?? ''}`}>{t(`status.${print.status}`)}</span>
+      </div>
+      <p className="text-sm text-yellow-400">{t('prints.settling')}</p>
+      <p className="text-xs text-bambu-gray">{t('prints.settlingHelp', { time: formatTime(print.ready_at) })}</p>
+    </Card>
+  );
+}
+
 function PrintCard({ print, onAllocate, onDelete }: { print: Print; onAllocate: () => void; onDelete: () => void }) {
   const { t } = useTranslation(BUSINESS_NS);
   return (
@@ -135,9 +165,8 @@ function PrintCard({ print, onAllocate, onDelete }: { print: Print; onAllocate: 
         {Number(print.machine_cost) > 0 && <Row label={t('prints.machine')} value={formatEur(print.machine_cost, true)} />}
         <Row label={t('prints.total')} value={formatEur(print.total_cost, true)} strong />
       </div>
-      {print.is_expense ? (
-        <p className="text-xs text-yellow-400">{t('prints.expense')}</p>
-      ) : print.allocations.length ? (
+      {print.is_expense && !print.unallocated && <p className="text-xs text-yellow-400">{t('prints.expense')}</p>}
+      {!print.unallocated ? (
         <ul className="text-sm text-bambu-gray-light">
           {print.allocations.map((a) => (
             <li key={a.product_id} className="flex justify-between gap-2">
@@ -147,6 +176,14 @@ function PrintCard({ print, onAllocate, onDelete }: { print: Print; onAllocate: 
               <span className="tabular-nums">{formatEur(a.cost_share)}</span>
             </li>
           ))}
+          {Number(print.personal_grams) > 0 && (
+            <li className="flex justify-between gap-2 text-bambu-gray">
+              <span>
+                {t('prints.personalPart')} · {t('common.grams', { value: formatDecimal(print.personal_grams, 1) })}
+              </span>
+              <span className="tabular-nums">{formatEur(print.personal_cost)}</span>
+            </li>
+          )}
         </ul>
       ) : (
         <p className="text-xs text-bambu-gray">{t('prints.unallocated')}</p>
@@ -155,12 +192,10 @@ function PrintCard({ print, onAllocate, onDelete }: { print: Print; onAllocate: 
         <Button variant="ghost" size="sm" onClick={onDelete} aria-label={t('common.delete')}>
           <Trash2 className="w-4 h-4" />
         </Button>
-        {!print.is_expense && (
-          <Button variant="secondary" size="sm" onClick={onAllocate}>
-            <Split className="w-4 h-4" />
-            {t('prints.assign')}
-          </Button>
-        )}
+        <Button variant="secondary" size="sm" onClick={onAllocate}>
+          <Split className="w-4 h-4" />
+          {t('prints.assign')}
+        </Button>
       </div>
     </Card>
   );

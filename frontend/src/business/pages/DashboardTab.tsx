@@ -35,12 +35,13 @@ export function DashboardTab() {
   const rows = (data?.months ?? []).map((m: MonthFigures) => ({
     label: formatMonth(m.month),
     revenue: Number(m.revenue),
-    costs: Number(m.cost_of_sales) + Number(m.fees) + Number(m.failure_expense) + Number(m.purchases),
+    costs: Number(m.fees) + Number(m.purchases),
     profit: Number(m.net_profit),
     grams: Number(m.filament_grams) - Number(m.failed_grams),
     failed: Number(m.failed_grams),
   }));
   const eur = (v: number) => formatEur(String(v));
+  const kg = (grams: string) => `${formatDecimal(String(Number(grams) / 1000), 2)} kg`;
 
   return (
     <div className="space-y-4">
@@ -60,17 +61,26 @@ export function DashboardTab() {
       {board.isLoading && <p className="text-bambu-gray">{t('common.loading')}</p>}
       {totals && (
         <>
-          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
             <Kpi label={t('dashboard.revenue')} value={formatEur(totals.revenue)} />
+            <Kpi label={t('dashboard.purchases')} value={formatEur(totals.purchases)} />
             <Kpi
               label={t('dashboard.netProfit')}
               value={formatEur(totals.net_profit)}
               tone={Number(totals.net_profit) < 0 ? 'bad' : 'good'}
             />
+            <Kpi label={t('dashboard.grossProfit')} value={formatEur(totals.gross_profit)} />
             <Kpi label={t('dashboard.productionCost')} value={formatEur(totals.production_cost)} />
             <Kpi label={t('dashboard.failureExpense')} value={formatEur(totals.failure_expense)} />
-            <Kpi label={t('dashboard.purchases')} value={formatEur(totals.purchases)} />
-            <Kpi label={t('dashboard.filament')} value={`${formatDecimal(String(Number(totals.filament_grams) / 1000), 2)} kg`} />
+            <Kpi
+              label={t('dashboard.filament')}
+              value={kg(totals.filament_grams)}
+              sub={
+                Number(totals.personal_grams) > 0
+                  ? t('dashboard.personal', { amount: kg(totals.personal_grams), cost: formatEur(totals.personal_cost) })
+                  : undefined
+              }
+            />
             <Kpi label={t('dashboard.failureRate')} value={formatPct(totals.failure_rate)} sub={`${totals.failed_prints} / ${totals.prints}`} />
             <Kpi label={t('dashboard.unitsSold')} value={String(totals.units_sold)} />
             <Kpi label={t('dashboard.piecesGood')} value={String(totals.pieces_good)} />
@@ -89,7 +99,7 @@ export function DashboardTab() {
                 <Tooltip {...TOOLTIP} formatter={(v) => eur(Number(v))} />
                 <Legend />
                 <Bar dataKey="revenue" name={t('dashboard.revenue')} fill="#00ae42" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="costs" name={t('sales.cost')} fill="#6b7280" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="costs" name={t('dashboard.purchases')} fill="#6b7280" radius={[4, 4, 0, 0]} />
                 <Line dataKey="profit" name={t('dashboard.netProfit')} stroke="#f59e0b" strokeWidth={2} dot={false} />
               </ComposedChart>
             </ResponsiveContainer>

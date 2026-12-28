@@ -136,16 +136,20 @@ class TestManualPrints:
         assert after["filament_cost"] == "3.4000"
         assert after["rate_set_id"] != before["rate_set_id"]
 
-    async def test_failed_print_is_expense_and_cannot_be_allocated(self, async_client: AsyncClient):
+    async def test_failed_print_takes_only_rejected_pieces(self, async_client: AsyncClient):
         await _set_rates(async_client)
         failed = await _manual_print(async_client, status="failed")
         assert failed["is_expense"] is True
-        assert failed["unallocated"] is False
+        assert failed["unallocated"] is True
         product = await _product(async_client)
-        resp = await async_client.put(
-            f"{API}/prints/{failed['id']}/allocations", json=[{"product_id": product["id"], "good": 1}]
-        )
-        assert resp.status_code == 422
+        url = f"{API}/prints/{failed['id']}/allocations"
+        assert (await async_client.put(url, json=[{"product_id": product["id"], "good": 1}])).status_code == 422
+        resp = await async_client.put(url, json=[{"product_id": product["id"], "good": 0, "rejected": 2}])
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["unallocated"] is False
+        # A general expense: neither the piece cost nor the stock change.
+        after = (await async_client.get(f"{API}/products/{product['id']}")).json()
+        assert (after["cost"], after["stock"]) == (product["cost"], product["stock"])
 
     async def test_list_filters(self, async_client: AsyncClient):
         await _set_rates(async_client)
@@ -154,7 +158,11 @@ class TestManualPrints:
         cancelled = await _manual_print(async_client, status="cancelled")
         ids = lambda resp: {p["id"] for p in resp.json()}  # noqa: E731
         assert ids(await async_client.get(f"{API}/prints?expense=true")) == {failed["id"], cancelled["id"]}
-        assert ids(await async_client.get(f"{API}/prints?unallocated=true")) == {done["id"]}
+        assert ids(await async_client.get(f"{API}/prints?unallocated=true")) == {
+            done["id"],
+            failed["id"],
+            cancelled["id"],
+        }
         assert ids(await async_client.get(f"{API}/prints?status=failed")) == {failed["id"]}
 
     async def test_explicit_kg_price_and_measured_energy(self, async_client: AsyncClient):
@@ -299,22 +307,28 @@ class TestImport:
                     status="completed",
                     started_at=now - timedelta(hours=1),
                     completed_at=now,
+                    filament_used_grams=12.5,
+                    quantity=3,
                 ),
             ]
         )
         await db_session.commit()
-        assert (await async_client.post(f"{API}/prints/sync")).json() == {"imported": 1}
+        synced = (await async_client.post(f"{API}/prints/sync")).json()
+        assert synced["imported"] == 1
+        (settling,) = synced["settling"]
+        assert settling["name"] == "Recién acabada ×3" and settling["total_grams"] == "12.5000"
+        assert datetime.fromisoformat(settling["ready_at"]) == now + timedelta(minutes=15)
         (old,) = (await async_client.get(f"{API}/prints")).json()
         assert old["name"] == "Vieja"
 
         assert (await async_client.delete(f"{API}/prints/{old['id']}")).status_code == 204
-        assert (await async_client.post(f"{API}/prints/sync")).json() == {"imported": 0}
+        assert (await async_client.post(f"{API}/prints/sync")).json()["imported"] == 0
         # By hand, both come in, and the deleted one can be deleted again.
         result = (await async_client.post(f"{API}/prints/import")).json()
-        assert {p["name"] for p in result["prints"]} == {"Vieja", "Recién acabada"}
+        assert {p["name"] for p in result["prints"]} == {"Vieja", "Recién acabada ×3"}
         again = next(p for p in result["prints"] if p["name"] == "Vieja")
         assert (await async_client.delete(f"{API}/prints/{again['id']}")).status_code == 204
-        assert (await async_client.post(f"{API}/prints/sync")).json() == {"imported": 0}
+        assert (await async_client.post(f"{API}/prints/sync")).json() == {"imported": 0, "settling": []}
 
 
 class TestSpools:
@@ -683,6 +697,58 @@ class TestExpenses:
         assert (await async_client.delete(f"{API}/expenses/{listed[0]['id']}")).status_code == 204
         assert (await async_client.delete(f"{API}/expenses/{listed[0]['id']}")).status_code == 404
         assert len((await async_client.get(f"{API}/expenses")).json()) == 1
+
+    async def test_details_can_be_corrected(self, async_client: AsyncClient):
+        body = {"name": "Correa", "amount": "8", "spent_on": "2026-12-03", "category": "part", "shop": "Tienda"}
+        expense = (await async_client.post(f"{API}/expenses", json=body)).json()
+        url = f"{API}/expenses/{expense['id']}"
+        changed = (await async_client.patch(url, json={"amount": "9,50", "shop": None})).json()
+        assert (changed["amount"], changed["shop"], changed["name"]) == ("9.50", None, "Correa")
+        for bad in ({"category": "spool"}, {"spool_ref": 1}, {"amount": "0"}):
+            assert (await async_client.patch(url, json=bad)).status_code == 422, bad
+
+    async def test_priced_spools_are_costs(self, async_client: AsyncClient, db_session):
+        white = Spool(
+            brand="eSUN",
+            material="PLA+",
+            color_name="White",
+            cost_per_kg=11.2475,
+            created_at=datetime(2026, 11, 30, 23, 30),
+        )
+        small = Spool(material="TPU", label_weight=250, cost_per_kg=40)
+        db_session.add_all([white, small, Spool(material="PETG"), Spool(material="PLA", cost_per_kg=0)])
+        await db_session.commit()
+
+        async def costs() -> dict:
+            listed = (await async_client.get(f"{API}/expenses")).json()
+            assert len({e["spool_ref"] for e in listed}) == len(listed)
+            return {e["name"]: e for e in listed}
+
+        first = await costs()
+        assert {n: e["amount"] for n, e in first.items()} == {"eSUN PLA+ White": "11.25", "TPU": "10.00"}
+        assert first["TPU"]["category"] == "spool"
+
+        # The inventory's price wins; only the day and the notes are set here.
+        url = f"{API}/expenses/{first['eSUN PLA+ White']['id']}"
+        assert (await async_client.patch(url, json={"amount": "3"})).status_code == 422
+        assert (await async_client.patch(url, json={"spent_on": "2026-11-02"})).status_code == 200
+        white.cost_per_kg = 12
+        await db_session.commit()
+        assert (await costs())["eSUN PLA+ White"]["amount"] == "12.00"
+        assert (await costs())["eSUN PLA+ White"]["spent_on"] == "2026-11-02"
+
+        # Left out, it stays out until it is counted again.
+        assert (await async_client.delete(url)).status_code == 204
+        assert set(await costs()) == {"TPU"}
+        (out,) = (await async_client.get(f"{API}/expenses?excluded=true")).json()
+        assert out["spool_ref"] == white.id
+        assert (await async_client.post(f"{url}/restore")).status_code == 204
+        assert set(await costs()) == {"TPU", "eSUN PLA+ White"}
+
+        # A finished spool deleted from the inventory was still paid for.
+        await db_session.delete(small)
+        await db_session.commit()
+        assert set(await costs()) == {"TPU", "eSUN PLA+ White"}
 
     async def test_amount_must_be_positive(self, async_client: AsyncClient):
         for amount in ("0", "-3", "abc"):

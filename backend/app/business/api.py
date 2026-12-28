@@ -38,9 +38,10 @@ from backend.app.business.models import (
     BizSale,
     BizStockMovement,
 )
-from backend.app.business.money import quantize_cents, quantize_unit
+from backend.app.business.money import ZERO, quantize_cents, quantize_unit, to_decimal
 from backend.app.business.services import (
     dashboard as dashboard_service,
+    expenses as expense_service,
     prints as print_service,
     sales as sales_service,
 )
@@ -235,7 +236,9 @@ def _print_out(record: BizPrint) -> schemas.PrintOut:
             )
             for a in record.allocations
         ],
-        unallocated=not record.is_expense and not record.allocations,
+        unallocated=record.unallocated,
+        personal_grams=record.personal_grams,
+        personal_cost=record.personal_cost,
     )
 
 
@@ -258,7 +261,9 @@ async def list_prints(
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    """Finished, failed and cancelled prints with their cost and the products they were assigned to."""
+    """Finished, failed and cancelled prints with their cost and the products they were assigned to. One not assigned
+    to a product is personal use and does not count for the business. ``unallocated`` lists those, failed ones too.
+    """
     query = select(BizPrint).order_by(BizPrint.started_at.desc(), BizPrint.id.desc())
     if status:
         query = query.where(BizPrint.status == status)
@@ -269,9 +274,7 @@ async def list_prints(
     if date_to:
         query = query.where(BizPrint.started_at < date_to)
     if unallocated:
-        query = query.where(BizPrint.status == "completed").where(
-            ~select(BizAllocation.id).where(BizAllocation.print_id == BizPrint.id).exists()
-        )
+        query = query.where(~select(BizAllocation.id).where(BizAllocation.print_id == BizPrint.id).exists())
     records = (await db.execute(query.limit(limit).offset(offset))).scalars().all()
     return [_print_out(r) for r in records]
 
@@ -285,8 +288,21 @@ async def import_prints(_user: Manager, db: Db, since: datetime | None = None):
 
 @router.post("/prints/sync", response_model=schemas.SyncResult)
 async def sync_prints(_user: Manager, db: Db):
-    """Copy new prints, as the module does each time it is opened."""
-    return schemas.SyncResult(imported=len(await print_service.import_new_prints(db, automatic=True)))
+    """Copy new prints. ``settling`` lists those that just ended: they are copied, with their cost, at ``ready_at``."""
+    created = await print_service.import_new_prints(db, automatic=True)
+    settling = [
+        schemas.SettlingPrintOut(
+            print_log_entry_id=e.id,
+            name=print_service.entry_name(e),
+            status=print_service.STATUS_MAP[e.status],
+            started_at=e.started_at,
+            duration_seconds=int(e.duration_seconds or 0),
+            total_grams=to_decimal(e.filament_used_grams or 0),
+            ready_at=(e.completed_at or e.started_at) + print_service.SETTLE_TIME,
+        )
+        for e in await print_service.settling_prints(db)
+    ]
+    return schemas.SyncResult(imported=len(created), settling=settling)
 
 
 @router.post("/prints", response_model=schemas.PrintOut, status_code=201)
@@ -340,8 +356,17 @@ async def delete_print(print_id: int, _user: Manager, db: Db):
 
 
 @router.put("/prints/{print_id}/allocations", response_model=schemas.PrintOut)
-async def put_allocations(print_id: int, body: list[schemas.AllocationIn], _user: Manager, db: Db):
-    """Assign a completed print to products. Mixed plates split by grams."""
+async def put_allocations(
+    print_id: int,
+    body: list[schemas.AllocationIn],
+    _user: Manager,
+    db: Db,
+    personal_grams: Annotated[Decimal, Query(ge=0)] = ZERO,
+):
+    """Assign a print to products, which makes it count for the business. An empty list makes it all personal use, and
+    ``personal_grams`` only that part: its cost stays out of the products. A failed or cancelled print takes only
+    rejected pieces. Mixed plates split by grams.
+    """
     record = await _get_print(db, print_id)
     try:
         await print_service.set_allocations(
@@ -353,6 +378,7 @@ async def put_allocations(print_id: int, body: list[schemas.AllocationIn], _user
                 )
                 for a in body
             ],
+            personal=personal_grams,
         )
     except print_service.PrintError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -775,18 +801,27 @@ async def delete_sale(sale_id: int, _user: Manager, db: Db):
 # --- Expenses ---------------------------------------------------------------------
 
 
+async def _get_expense(db: AsyncSession, expense_id: int) -> BizExpense:
+    expense = await db.get(BizExpense, expense_id)
+    if expense is None:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    return expense
+
+
 @router.get("/expenses", response_model=list[schemas.ExpenseOut])
-async def list_expenses(_user: Reader, db: Db, limit: Annotated[int, Query(ge=1, le=1000)] = 200):
-    """Purchases for the business (spare parts, tools...), newest first."""
-    query = select(BizExpense).order_by(BizExpense.spent_on.desc(), BizExpense.id.desc()).limit(limit)
-    return (await db.execute(query)).scalars().all()
+async def list_expenses(
+    _user: Reader, db: Db, excluded: bool = False, limit: Annotated[int, Query(ge=1, le=1000)] = 200
+):
+    """What the business paid for, newest first, with its category and shop. Priced spools of the inventory are
+    included by themselves. ``excluded`` lists instead the spools left out because the business did not buy them.
+    """
+    return await expense_service.list_expenses(db, excluded=excluded, limit=limit)
 
 
 @router.post("/expenses", response_model=schemas.ExpenseOut, status_code=201)
 async def create_expense(body: schemas.ExpenseIn, _user: Manager, db: Db):
-    """Record a purchase. It lowers that month's net profit, not the cost of any piece.
-
-    Not for filament: each print already counts what it used.
+    """Record a cost of the business (spare part, tool...). It does not change the cost of any piece.
+    Not for spools: enter their price in the inventory and they appear here.
     """
     expense = BizExpense(**body.model_dump())
     db.add(expense)
@@ -794,13 +829,31 @@ async def create_expense(body: schemas.ExpenseIn, _user: Manager, db: Db):
     return expense
 
 
+@router.patch("/expenses/{expense_id}", response_model=schemas.ExpenseOut)
+async def update_expense(expense_id: int, body: schemas.ExpenseUpdate, _user: Manager, db: Db):
+    """Correct a recorded cost. A spool's price, name and shop are changed in the inventory."""
+    expense = await _get_expense(db, expense_id)
+    changes = body.model_dump(exclude_unset=True)
+    if expense.spool_ref is not None and changes.keys() - {"spent_on", "notes"}:
+        raise HTTPException(status_code=422, detail="Change the spool's price, name or shop in the inventory.")
+    for field, value in changes.items():
+        setattr(expense, field, value)
+    await db.flush()
+    return expense
+
+
 @router.delete("/expenses/{expense_id}", status_code=204)
 async def delete_expense(expense_id: int, _user: Manager, db: Db):
-    """Delete a purchase."""
-    expense = await db.get(BizExpense, expense_id)
-    if expense is None:
-        raise HTTPException(status_code=404, detail="Expense not found")
-    await db.delete(expense)
+    """Remove a cost. A spool stays in the inventory, left out of the costs."""
+    await expense_service.delete_expense(db, await _get_expense(db, expense_id))
+
+
+@router.post("/expenses/{expense_id}/restore", status_code=204)
+async def restore_expense(expense_id: int, _user: Manager, db: Db):
+    """Count again a spool that was left out of the costs. Without a price, it counts once it has one."""
+    (await _get_expense(db, expense_id)).hidden = False
+    await db.flush()
+    await expense_service.sync_spools(db)
 
 
 # --- Stock ------------------------------------------------------------------------
@@ -901,6 +954,8 @@ def _month_out(fig: dashboard_service.MonthFigures) -> schemas.MonthOut:
         failure_rate=fig.failure_rate,
         filament_grams=fig.filament_grams,
         failed_grams=fig.failed_grams,
+        personal_grams=fig.personal_grams,
+        personal_cost=fig.personal_cost,
         production_cost=fig.production_cost,
         failure_expense=fig.failure_expense,
         purchases=fig.purchases,
@@ -917,7 +972,9 @@ def _month_out(fig: dashboard_service.MonthFigures) -> schemas.MonthOut:
 
 @router.get("/dashboard", response_model=schemas.DashboardOut)
 async def get_dashboard(_user: Reader, db: Db, first: Month = None, last: Month = None, top: int = 5):
-    """Monthly filament use, costs, revenue, profit and failure rate, plus top products."""
+    """Monthly figures of the business and top products. ``net_profit`` is the balance: sales minus fees and costs paid
+    (``purchases``). ``personal_grams`` and ``personal_cost`` are the prints not assigned to a product, in no other figure.
+    """
     first, last = _period(first, last)
     tz = business_timezone()
     board = await dashboard_service.build_dashboard(db, first, last, tz, top=max(1, min(top, 50)))
@@ -969,7 +1026,7 @@ async def export_csv(
     elif dataset == "prints":
         header = [
             "id", "started_at", "name", "status", "source", "duration_minutes", "grams", "energy_kwh",
-            "filament_cost", "energy_cost", "machine_cost", "total_cost", "general_expense", "products", "rate_set_id",
+            "filament_cost", "energy_cost", "machine_cost", "total_cost", "general_expense", "personal_grams", "products", "rate_set_id",
         ]  # fmt: skip
         records = (
             (
@@ -997,6 +1054,7 @@ async def export_csv(
                 r.machine_cost,
                 r.total_cost,
                 r.is_expense,
+                r.personal_grams,
                 " | ".join(f"{a.product.name} ({a.good}+{a.rejected})" for a in r.allocations),
                 r.rate_set_id,
             ]  # fmt: skip
@@ -1035,10 +1093,12 @@ async def export_csv(
             for s in sales
         ]
     elif dataset == "expenses":
-        header = ["id", "spent_on", "name", "amount", "notes"]
-        query = select(BizExpense).where(*dashboard_service.expense_period(first, last))
-        expenses = (await db.execute(query.order_by(BizExpense.spent_on, BizExpense.id))).scalars().all()
-        rows = [[e.id, e.spent_on.isoformat(), e.name, quantize_cents(e.amount), e.notes] for e in expenses]
+        header = ["id", "spent_on", "category", "name", "shop", "amount", "notes"]
+        expenses = await expense_service.list_expenses(db, *expense_service.period(first, last))
+        rows = [
+            [e.id, e.spent_on.isoformat(), e.category, e.name, e.shop, quantize_cents(e.amount), e.notes]
+            for e in reversed(expenses)
+        ]
     else:
         levels = await sales_service.stock_levels(db)
         rate_set = await current_rate_set(db)

@@ -13,8 +13,9 @@ import logging
 import math
 from collections.abc import Awaitable, Callable
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import Table, insert, inspect, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.schema import CreateColumn
 
 from backend.app.business import models
 from backend.app.business.money import quantize_unit
@@ -73,8 +74,49 @@ async def _prices_to_upstream(conn: AsyncConnection) -> None:
         await upsert_setting(conn, Settings, key, str(float(value)))
 
 
+async def _add_columns(conn: AsyncConnection, table: Table, *names: str) -> None:
+    """Add the columns the table does not have yet, as the model defines them."""
+    have = await conn.run_sync(lambda c: {col["name"] for col in inspect(c).get_columns(table.name)})
+    for name in names:
+        if name not in have:
+            ddl = str(CreateColumn(table.c[name]).compile(dialect=conn.dialect))
+            await conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {ddl}"))
+
+
+async def _expense_details(conn: AsyncConnection) -> None:
+    """Step 3: category, shop and spool of an expense, and the personal part of a print.
+
+    From here on, a priced spool of the inventory is a cost. The spools that had
+    no price before that were not bought by the business: they start left out, so
+    that pricing one later, for the cost of a piece, does not add it.
+    """
+    from backend.app.models.spool import Spool
+
+    await _add_columns(conn, Base.metadata.tables["biz_print"], "personal_part")
+    table = Base.metadata.tables["biz_expense"]
+    await _add_columns(conn, table, "category", "shop", "spool_ref", "hidden")
+    index = next(i for i in table.indexes if i.name == "uq_biz_expense_spool_ref")
+    await conn.run_sync(lambda c: index.create(c, checkfirst=True))
+
+    known = select(models.BizExpense.spool_ref).where(models.BizExpense.spool_ref.is_not(None))
+    unpriced = select(Spool.id, Spool.brand, Spool.material, Spool.color_name, Spool.created_at).where(
+        Spool.cost_per_kg.is_(None), Spool.id.not_in(known)
+    )
+    for spool in (await conn.execute(unpriced)).all():
+        await conn.execute(
+            insert(models.BizExpense).values(
+                name=" ".join(p for p in (spool.brand, spool.material, spool.color_name) if p)[:200],
+                amount=0,
+                spent_on=spool.created_at.date(),
+                category="spool",
+                spool_ref=spool.id,
+                hidden=True,
+            )
+        )
+
+
 # version -> step. Version 1 is the initial schema, created by create_all.
-STEPS: dict[int, Step] = {2: _prices_to_upstream}
+STEPS: dict[int, Step] = {2: _prices_to_upstream, 3: _expense_details}
 
 CURRENT_VERSION = max([1, *STEPS])
 

@@ -56,7 +56,10 @@ class TestDashboardApi:
         product = await _product(client)
         done = await _manual_print(client, started_at="2026-12-05T10:00:00+00:00")
         await client.put(f"{API}/prints/{done['id']}/allocations", json=[{"product_id": product["id"], "good": 4}])
-        await _manual_print(client, status="failed", started_at="2026-12-06T10:00:00+00:00")
+        failed = await _manual_print(client, status="failed", started_at="2026-12-06T10:00:00+00:00")
+        await client.put(
+            f"{API}/prints/{failed['id']}/allocations", json=[{"product_id": product["id"], "good": 0, "rejected": 1}]
+        )
         await _manual_print(client, started_at="2026-10-01T10:00:00+00:00")  # outside December
         # 23:30 UTC on 30 Nov is already December in Madrid.
         resp = await client.post(
@@ -83,15 +86,53 @@ class TestDashboardApi:
         # Sale: 3 x 1.90 = 5.70; cost 3 x 0.437 = 1.311; gross 4.389 -> 4.39
         assert (dec["revenue"], dec["fees"], dec["cost_of_sales"]) == ("5.70", "0.00", "1.31")
         assert dec["gross_profit"] == "4.39"
-        # net: 4.39 - 1.748 = 2.642 -> 2.64
-        assert dec["net_profit"] == "2.64"
+        assert dec["net_profit"] == "5.70"  # nothing was paid this month; production is not subtracted
         assert body["totals"]["revenue"] == "5.70" and body["totals"]["prints"] == 2
         top = body["top_products"]
         assert [(p["product_id"], p["units_sold"], p["revenue"], p["profit"], p["pieces_good"]) for p in top] == [
             (product["id"], 3, "5.70", "4.39", 4)
         ]
 
-    async def test_purchases_lower_the_net_profit_of_their_month(self, async_client: AsyncClient):
+    async def test_unassigned_prints_are_personal(self, async_client: AsyncClient):
+        product = await self._seed(async_client)
+        url = f"{API}/dashboard?first=2026-12&last=2026-12"
+        before = (await async_client.get(url)).json()["totals"]
+        own = [
+            await _manual_print(async_client, status=status, started_at="2026-12-07T10:00:00+00:00")
+            for status in ("completed", "failed")
+        ]
+        after = (await async_client.get(url)).json()["totals"]
+        assert (after.pop("personal_grams"), after.pop("personal_cost")) == ("170.0000", "3.50")
+        assert (before.pop("personal_grams"), before.pop("personal_cost")) == ("0.0000", "0.00")
+        assert after == before
+        # Assigned, it is the business's; with the split removed, personal again.
+        split = f"{API}/prints/{own[0]['id']}/allocations"
+        for body, prints in ([{"product_id": product["id"], "good": 1}], 3), ([], 2):
+            assert (await async_client.put(split, json=body)).status_code == 200
+            assert (await async_client.get(url)).json()["totals"]["prints"] == prints
+
+    async def test_personal_part_of_a_mixed_plate(self, async_client: AsyncClient):
+        """85 g costing 1.748, of which 17 g (a fifth) were for the owners."""
+        product = await self._seed(async_client)
+        url = f"{API}/dashboard?first=2026-12&last=2026-12"
+        before = (await async_client.get(url)).json()["totals"]
+        mixed = await _manual_print(async_client, started_at="2026-12-07T10:00:00+00:00")
+        split = f"{API}/prints/{mixed['id']}/allocations"
+        body = [{"product_id": product["id"], "good": 1}]
+        for too_much in ("85", "-1"):
+            assert (await async_client.put(f"{split}?personal_grams={too_much}", json=body)).status_code == 422
+        out = (await async_client.put(f"{split}?personal_grams=17", json=body)).json()
+        assert (out["personal_grams"], out["personal_cost"]) == ("17.0000", "0.3496")
+        assert out["allocations"][0]["cost_share"] == "1.3984"
+        after = (await async_client.get(url)).json()["totals"]
+        assert (after["personal_grams"], after["personal_cost"]) == ("17.0000", "0.35")
+        assert (before["filament_grams"], after["filament_grams"]) == ("170.0000", "238.0000")
+        assert (before["production_cost"], after["production_cost"]) == ("1.75", "3.15")  # 1.748 + 1.3984
+        # Without the split, all of it is personal; assigned again, none is.
+        assert (await async_client.put(split, json=[])).json()["personal_grams"] == "85.0000"
+        assert (await async_client.put(split, json=body)).json()["personal_grams"] == "0.0000"
+
+    async def test_balance_is_sales_minus_what_was_paid(self, async_client: AsyncClient):
         product = await self._seed(async_client)
         before = (await async_client.get(f"{API}/products/{product['id']}")).json()["cost"]
         # The first and last day of the month count in it; the day after does not.
@@ -101,12 +142,12 @@ class TestDashboardApi:
         body = (await async_client.get(f"{API}/dashboard?first=2026-12&last=2026-12")).json()
         assert body["totals"]["purchases"] == "1.50"
         assert body["totals"]["gross_profit"] == "4.39"
-        assert body["totals"]["net_profit"] == "1.14"  # 4.39 - 1.748 - 1.50
+        assert body["totals"]["net_profit"] == "4.20"  # 5.70 - 1.50
         assert (await async_client.get(f"{API}/products/{product['id']}")).json()["cost"] == before
         raw = (await async_client.get(f"{API}/export/expenses.csv?first=2026-12&last=2026-12")).content
         assert raw.decode("utf-8-sig").splitlines()[1:] == [
-            "1;2026-12-01;Boquilla;1,00;",
-            "2;2026-12-31;Boquilla;0,50;",
+            "1;2026-12-01;other;Boquilla;;1,00;",
+            "2;2026-12-31;other;Boquilla;;0,50;",
         ]
 
     async def test_period_validation(self, async_client: AsyncClient):

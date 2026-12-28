@@ -8,14 +8,28 @@ the ``Money`` column type (exact Decimal, 4 decimal places).
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from backend.app.business.money import Money
+from backend.app.business.money import ZERO, Money, quantize_unit
 from backend.app.core.database import Base
 
 PRINT_STATUSES = ("completed", "failed", "cancelled")
 PRINT_SOURCES = ("bambuddy", "manual")
+EXPENSE_CATEGORIES = ("spool", "part", "tool", "supplies", "other")
 MOVEMENT_KINDS = ("production", "sale", "adjustment")
 
 
@@ -97,6 +111,8 @@ class BizPrint(Base):
     total_cost: Mapped[Decimal] = mapped_column(Money)
     rate_set_id: Mapped[int] = mapped_column(ForeignKey("biz_rate_set.id"))
     thumbnail_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Grams of an assigned print that were for the owners, not for the products.
+    personal_part: Mapped[Decimal] = mapped_column(Money, default=ZERO, server_default=text("0"))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
@@ -106,6 +122,23 @@ class BizPrint(Base):
     allocations: Mapped[list["BizAllocation"]] = relationship(
         back_populates="print", cascade="all, delete-orphan", lazy="selectin", order_by="BizAllocation.id"
     )
+
+    @property
+    def unallocated(self) -> bool:
+        """Not assigned to a product: the owners' own use, not the business's."""
+        return not self.allocations
+
+    @property
+    def personal_grams(self) -> Decimal:
+        return self.total_grams if self.unallocated else self.personal_part
+
+    @property
+    def personal_cost(self) -> Decimal:
+        return self.total_cost if self.unallocated else self.cost_of(self.personal_part)
+
+    def cost_of(self, grams: Decimal) -> Decimal:
+        """The cost of some of the print's grams, in proportion."""
+        return quantize_unit(self.total_cost * grams / self.total_grams) if grams else ZERO
 
     @property
     def is_expense(self) -> bool:
@@ -235,18 +268,27 @@ class BizSale(Base):
 
 
 class BizExpense(Base):
-    """Something bought for the business: spare parts, tools, a printer...
+    """Money paid by the business: a spool, a nozzle, a belt, a tool...
 
-    A general expense of its month, like failed prints: it lowers the net
-    profit and is never part of a piece's cost.
+    Counts in the balance of its month. It has nothing to do with the
+    production cost, which is what making one piece takes.
+
+    A priced spool of the inventory has a row here (``spool_ref``), kept in
+    step by services/expenses.py and left behind when the spool is deleted.
     """
 
     __tablename__ = "biz_expense"
+    __table_args__ = (Index("uq_biz_expense_spool_ref", "spool_ref", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     amount: Mapped[Decimal] = mapped_column(Money)
     spent_on: Mapped[date] = mapped_column(Date, index=True)  # local day, no time zone
+    category: Mapped[str] = mapped_column(String(20), default="other", server_default="other")
+    shop: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    spool_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)  # upstream spool.id
+    # A spool left out of the costs (not bought by the business). Kept, or it would come back.
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 

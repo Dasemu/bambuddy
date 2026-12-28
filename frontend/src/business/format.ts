@@ -1,6 +1,8 @@
 /** Display helpers. Values arrive as decimal strings and are only formatted
  *  here, never used in arithmetic. */
 
+import { parseUTCDate } from '../utils/date';
+
 const LOCALE = 'es-ES';
 
 const eur = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: 'EUR' });
@@ -44,10 +46,18 @@ export function formatDuration(seconds: number): string {
   return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`;
 }
 
+/** The API sends UTC with no zone mark; shown in the local time. */
 export function formatDateTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+  const d = parseUTCDate(iso);
+  if (!d || Number.isNaN(d.getTime())) return iso;
   return new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'short' }).format(d);
+}
+
+/** Only the time of the day: "23:54". */
+export function formatTime(iso: string): string {
+  const d = parseUTCDate(iso);
+  if (!d || Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat(LOCALE, { timeStyle: 'short' }).format(d);
 }
 
 /** What the person typed, as a decimal string the API accepts: "1,5" -> "1.5",

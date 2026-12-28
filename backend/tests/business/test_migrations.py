@@ -112,6 +112,36 @@ async def test_step_2_moves_roll_prices(test_engine):
     assert costs == {1: 20.0, 2: 15.0, 3: 25.0}
 
 
+@pytest.mark.asyncio
+async def test_step_3_adds_expense_details_and_leaves_unpriced_spools_out(test_engine):
+    async with test_engine.begin() as conn:
+        await migrations.run_migrations(conn)
+        # The table as the previous release made it.
+        await conn.execute(text("DROP TABLE biz_expense"))
+        await conn.execute(text("ALTER TABLE biz_print DROP COLUMN personal_part"))
+        await conn.execute(
+            text(
+                "CREATE TABLE biz_expense (id INTEGER PRIMARY KEY, name VARCHAR(200) NOT NULL, amount BIGINT NOT NULL,"
+                " spent_on DATE NOT NULL, notes TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+            )
+        )
+        await conn.execute(
+            text("INSERT INTO biz_expense (id, name, amount, spent_on) VALUES (1, 'Correa', 80000, '2026-12-03')")
+        )
+        for spool_id, cost in ((1, None), (2, 11.25)):
+            await conn.execute(insert(Spool).values(id=spool_id, material="PETG", cost_per_kg=cost))
+        await conn.execute(text("UPDATE biz_schema_version SET version = 2"))
+        await migrations.run_migrations(conn)
+        e = models.BizExpense
+        rows = (await conn.execute(select(e.name, e.category, e.spool_ref, e.hidden).order_by(e.id))).all()
+        indexes = await conn.run_sync(lambda c: {i["name"] for i in inspect(c).get_indexes("biz_expense")})
+        assert "personal_part" in await conn.run_sync(
+            lambda c: {col["name"] for col in inspect(c).get_columns("biz_print")}
+        )
+    assert rows == [("Correa", "other", None, False), ("PETG", "spool", 1, True)]
+    assert "uq_biz_expense_spool_ref" in indexes
+
+
 def test_every_business_table_is_prefixed():
     from backend.app.business import models  # noqa: F401
     from backend.app.core.database import Base

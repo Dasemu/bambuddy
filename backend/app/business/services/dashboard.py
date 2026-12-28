@@ -5,13 +5,14 @@ times are naive UTC. Money is summed as Decimal.
 
 Definitions:
 - production cost: total cost of completed prints made in the month;
-- failure expense: total cost of failed and cancelled prints (a general
-  expense, never part of a product's cost);
+- failure expense: total cost of failed and cancelled prints (never part of a
+  product's cost);
 - revenue, fees, cost of sales: from the sales recorded in the month, with the
   cost frozen on each sale (sales whose cost was unknown count no cost);
 - gross profit: revenue - fees - cost of sales;
-- purchases: spare parts and other things bought in the month;
-- net profit: gross profit - failure expense - purchases;
+- purchases: what was paid in the month: spools, spare parts, tools...;
+- net profit (the balance): revenue - fees - purchases. Production cost is not
+  subtracted: its filament was already paid for when the spool was bought;
 - failure rate: failed and cancelled prints / all prints, as a percentage.
 """
 
@@ -24,8 +25,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.business.config import business_timezone
-from backend.app.business.models import BizExpense, BizPrint, BizSale
+from backend.app.business.models import BizPrint, BizSale
 from backend.app.business.money import ZERO, quantize_cents
+from backend.app.business.services import expenses as expense_service
 
 
 @dataclass
@@ -35,6 +37,8 @@ class MonthFigures:
     failed_prints: int = 0
     filament_grams: Decimal = ZERO
     failed_grams: Decimal = ZERO
+    personal_grams: Decimal = ZERO  # not in filament_grams
+    personal_cost: Decimal = ZERO
     production_cost: Decimal = ZERO
     failure_expense: Decimal = ZERO
     purchases: Decimal = ZERO
@@ -51,7 +55,7 @@ class MonthFigures:
 
     @property
     def net_profit(self) -> Decimal:
-        return quantize_cents(self.gross_profit - self.failure_expense - self.purchases)
+        return quantize_cents(self.revenue - self.fees - self.purchases)
 
     @property
     def failure_rate(self) -> Decimal | None:
@@ -101,22 +105,21 @@ def utc_bounds(first: str, last: str, tz: ZoneInfo) -> tuple[datetime, datetime]
     return start.astimezone(UTC).replace(tzinfo=None), end.astimezone(UTC).replace(tzinfo=None)
 
 
-def expense_period(first: str, last: str):
-    """Conditions for the expenses of these months. Their dates are local days."""
-    y, m = map(int, last.split("-"))
-    end = date(y + 1, 1, 1) if m == 12 else date(y, m + 1, 1)
-    return BizExpense.spent_on >= date.fromisoformat(f"{first}-01"), BizExpense.spent_on < end
-
-
 def add_print(fig: MonthFigures, record: BizPrint) -> None:
+    fig.personal_grams += record.personal_grams
+    fig.personal_cost += record.personal_cost
+    if record.unallocated:
+        return
+    grams = record.total_grams - record.personal_grams
+    cost = record.total_cost - record.personal_cost
     fig.prints += 1
-    fig.filament_grams += record.total_grams
+    fig.filament_grams += grams
     if record.is_expense:
         fig.failed_prints += 1
-        fig.failed_grams += record.total_grams
-        fig.failure_expense += record.total_cost
+        fig.failed_grams += grams
+        fig.failure_expense += cost
     else:
-        fig.production_cost += record.total_cost
+        fig.production_cost += cost
         for allocation in record.allocations:
             fig.pieces_good += allocation.good
             fig.pieces_rejected += allocation.rejected
@@ -135,6 +138,8 @@ def _sum_into(total: MonthFigures, fig: MonthFigures) -> None:
         "failed_prints",
         "filament_grams",
         "failed_grams",
+        "personal_grams",
+        "personal_cost",
         "production_cost",
         "failure_expense",
         "purchases",
@@ -180,8 +185,7 @@ async def build_dashboard(
         pf.revenue += sale.revenue
         pf.profit += sale.profit if sale.profit is not None else ZERO  # unknown cost: no profit counted
 
-    expenses = select(BizExpense).where(*expense_period(first, last))
-    for expense in (await db.execute(expenses)).scalars():
+    for expense in await expense_service.list_expenses(db, *expense_service.period(first, last)):
         figures[expense.spent_on.strftime("%Y-%m")].purchases += expense.amount
 
     totals = MonthFigures(month=f"{first}/{last}")
