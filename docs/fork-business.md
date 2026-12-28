@@ -6,13 +6,20 @@ are under `/api/v1/business` and need an admin (or authentication off).
 
 ## How a cost is built
 
-1. **Print (plate) cost** = filament + electricity + machine wear.
+1. **Print (plate) cost** = filament + electricity + printer wear.
    - Filament: grams × EUR/kg per filament. EUR/kg is the inventory
      spool's `cost_per_kg`, else the default filament price of the settings.
    - Electricity: the cost Bambuddy recorded for the print, else the smart
-     plug's measured kWh, else printer power (kW) × hours, × EUR/kWh.
-   - Machine wear: the wear cost Bambuddy recorded (the printer's own hourly
-     rate), else hours × EUR/h.
+     plug's measured kWh, else an estimate, × EUR/kWh. The estimate is the
+     printer's average power over the prints its plug did measure × hours
+     (manual prints and quotes: the average of all printers), or 0.12 kW ×
+     hours when nothing was ever measured. A price of 0 is a real price.
+   - Printer wear: the wear cost Bambuddy recorded for the print, from the
+     printer's own hourly rate. A printer without one has no wear cost, and
+     neither do manual prints and quotes.
+   - Purchases (spare parts, tools) are not part of any print or piece: they
+     lower the net profit of their month. Filament is not recorded as a
+     purchase, because each print already counts what it used.
 2. **Failed and cancelled prints** are a general expense of the month. They
    cannot be assigned to products and do not raise any piece cost.
 3. **Plate split**: a completed print is assigned to one or more products
@@ -20,7 +27,7 @@ are under `/api/v1/business` and need an admin (or authentication off).
    pieces (good + rejected) × the product's reference grams per piece, or a
    grams value edited by hand. Shares always add up exactly to the print cost.
 4. **Cost per good piece** = share ÷ good pieces (rejected pieces make the good
-   ones dearer) + labour (minutes per piece × EUR/h) + extras per piece.
+   ones dearer) + extras per piece.
    A product's cost is the weighted average of its last N production runs
    (N = `cost_window`, default 5).
 5. **Price** = cost × multiplier (global, or per product), rounded up by the
@@ -36,8 +43,8 @@ type), and sent as strings in JSON (`"12.50"`). Inputs accept `"12,5"`.
 | --- | --- | --- |
 | €/kg of a spool | Filamento → spool → Color y coste (per kg, or the price of the whole roll) | Read only |
 | Default €/kg, €/kWh | Ajustes → cost tracking | Shown in Tarifas, read only |
-| Wear €/h of a printer | Impresoras → edit printer | Tarifas holds the default for printers without one, manual prints and quotes |
-| Printer power, labour, multiplier, rounding | Tarifas | |
+| Wear €/h of a printer | Impresoras → edit printer | Part of the prints Bambuddy records |
+| Multiplier, rounding | Tarifas | |
 
 Schema step 2 moved the prices entered in the module before this to Bambuddy:
 roll prices to the spool's `cost_per_kg`, and default prices edited in Tarifas
@@ -53,6 +60,10 @@ copies of the upstream settings `default_filament_cost` and
 `energy_cost_per_kwh`: a change there adds a version the next time the rates
 are read. `PUT /rates` refuses both.
 
+Labour, a general wear rate and the printer power were rates once. No cost uses
+them now; their columns (`biz_rate_set`, `biz_product.labour_minutes`) stay as a
+record, and prints, sales and quotes saved with them keep their amounts.
+
 ## Tables
 
 | Table | Holds |
@@ -66,6 +77,7 @@ are read. `PUT /rates` refuses both.
 | `biz_allocation` | Plate split: product, good, rejected, grams, cost share |
 | `biz_channel` | Sales channels: name, fee percentage, fixed fee per sale |
 | `biz_sale` | Sales with frozen price, cost, fee and profit |
+| `biz_expense` | Purchases for the business: name, amount, day |
 | `biz_stock_movement` | Production, sale and adjustment movements (stock = sum) |
 | `biz_quote` | Saved quotes: inputs and results as JSON, rate set |
 
@@ -97,8 +109,9 @@ grams scaled to the grams really used; the total grams as one line.
 | `GET/POST /quotes`, `DELETE /quotes/{id}` | Saved quotes, with rates and results frozen |
 | `GET/POST /channels`, `PATCH /channels/{id}` | Sales channels and their fees |
 | `GET/POST /sales`, `DELETE /sales/{id}` | Sales; price, cost and fee frozen when recorded |
+| `GET/POST /expenses`, `DELETE /expenses/{id}` | Purchases |
 | `GET /dashboard?first=YYYY-MM&last=YYYY-MM` | Monthly figures and top products (default: last 12 months) |
-| `GET /export/{monthly,prints,sales,products,stock}.csv` | CSV export; `style=excel` (default) or `standard` |
+| `GET /export/{monthly,prints,sales,expenses,products,stock}.csv` | CSV export; `style=excel` (default) or `standard` |
 | `GET /stock`, `GET /stock/movements`, `POST /stock/adjustments`, `DELETE /stock/adjustments/{id}` | Stock per product and its movements |
 | `GET/POST /system/deploy` | Fork deploy (see fork-install.md) |
 
@@ -115,6 +128,7 @@ English as the fallback for every other language. Tabs:
 | Productos | `/business/products` | Catalogue with photo, cost per piece, price and margin; edit dialog with cost breakdown, extras and print history |
 | Impresiones | `/business/prints` | Import from Bambuddy, manual entry, filters (all, unassigned, failed and cancelled), plate split by product |
 | Ventas | `/business/sales` | Record a sale (price defaults to the product's price), with cost, fee and profit |
+| Compras | `/business/expenses` | Record spare parts and other purchases, subtracted from the net profit |
 | Stock | `/business/stock` | Pieces on hand per product, value at cost, movements and manual adjustments |
 | Calculadora | `/business/quote` | Quote from slicer grams, time, pieces per plate and quantity; save, reload and delete quotes |
 | Tarifas | `/business/rates` | The module's rates, and Bambuddy's prices to read; saving adds a version, with the earlier versions listed. Sales channels and their fees |

@@ -132,7 +132,7 @@ function PrintCard({ print, onAllocate, onDelete }: { print: Print; onAllocate: 
           label={`${t('prints.energy')} (${print.energy_measured ? t('prints.measured') : t('prints.estimated')})`}
           value={formatEur(print.energy_cost, true)}
         />
-        <Row label={t('prints.machine')} value={formatEur(print.machine_cost, true)} />
+        {Number(print.machine_cost) > 0 && <Row label={t('prints.machine')} value={formatEur(print.machine_cost, true)} />}
         <Row label={t('prints.total')} value={formatEur(print.total_cost, true)} strong />
       </div>
       {print.is_expense ? (

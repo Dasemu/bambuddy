@@ -23,9 +23,6 @@ export interface Rates {
   created_at: string | null;
   filament_eur_per_kg: Dec;
   energy_eur_per_kwh: Dec;
-  printer_power_kw: Dec;
-  machine_eur_per_hour: Dec;
-  labour_eur_per_hour: Dec;
   price_multiplier: Dec;
   rounding_rule: RoundingRule;
   cost_window: number;
@@ -125,7 +122,6 @@ export interface ProductCost {
   good_pieces: number;
   rejected_pieces: number;
   production_per_piece: Dec | null;
-  labour_per_piece: Dec;
   extras_per_piece: Dec;
   cost_per_piece: Dec | null;
   multiplier: Dec;
@@ -145,7 +141,6 @@ export interface Product {
   description: string | null;
   has_photo: boolean;
   reference_grams: Dec | null;
-  labour_minutes: Dec;
   multiplier: Dec | null;
   rounding_rule: RoundingRule | null;
   manual_price: Dec | null;
@@ -174,7 +169,6 @@ export interface ProductIn {
   sku: string | null;
   description: string | null;
   reference_grams: Dec | null;
-  labour_minutes: Dec;
   multiplier: Dec | null;
   rounding_rule: RoundingRule | null;
   manual_price: Dec | null;
@@ -188,7 +182,6 @@ export interface QuoteIn {
   print_minutes_per_plate: Dec;
   pieces_per_plate: number;
   quantity: number;
-  labour_minutes_per_piece: Dec;
   extras_per_piece: Dec;
   multiplier?: Dec | null;
   rounding_rule?: RoundingRule | null;
@@ -250,6 +243,17 @@ export interface SaleIn {
   notes?: string | null;
 }
 
+/** Something bought for the business. Lowers the month's net profit, not a piece's cost. */
+export interface Expense {
+  id: number;
+  name: string;
+  amount: Dec;
+  /** YYYY-MM-DD */
+  spent_on: string;
+  notes: string | null;
+}
+export type ExpenseIn = Omit<Expense, 'id'>;
+
 export interface StockLine {
   product_id: number;
   product_name: string;
@@ -294,6 +298,7 @@ export interface MonthFigures {
   failed_grams: Dec;
   production_cost: Dec;
   failure_expense: Dec;
+  purchases: Dec;
   pieces_good: number;
   pieces_rejected: number;
   units_sold: number;
@@ -322,8 +327,8 @@ export interface Dashboard {
   top_products: TopProduct[];
 }
 
-export type ExportDataset = 'monthly' | 'prints' | 'sales' | 'products' | 'stock';
-export const EXPORT_DATASETS: ExportDataset[] = ['monthly', 'prints', 'sales', 'products', 'stock'];
+export type ExportDataset = 'monthly' | 'prints' | 'sales' | 'expenses' | 'products' | 'stock';
+export const EXPORT_DATASETS: ExportDataset[] = ['monthly', 'prints', 'sales', 'expenses', 'products', 'stock'];
 
 export interface DeployStatus {
   configured: boolean;
@@ -418,6 +423,10 @@ export const businessApi = {
   getSales: () => call<Sale[]>('/sales'),
   createSale: (data: SaleIn) => call<Sale>('/sales', json('POST', data)),
   deleteSale: (id: number) => call<void>(`/sales/${id}`, { method: 'DELETE' }),
+
+  getExpenses: () => call<Expense[]>('/expenses'),
+  createExpense: (data: ExpenseIn) => call<Expense>('/expenses', json('POST', data)),
+  deleteExpense: (id: number) => call<void>(`/expenses/${id}`, { method: 'DELETE' }),
 
   getDashboard: (first: string, last: string) => call<Dashboard>(`/dashboard?first=${first}&last=${last}`),
   /** Download a CSV through the authenticated client and save it. */

@@ -1,6 +1,6 @@
 """API schemas of the business module. Amounts travel as strings ("12.50")."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
@@ -45,9 +45,6 @@ class RatesOut(BaseModel):
     created_at: datetime | None
     filament_eur_per_kg: Amount
     energy_eur_per_kwh: Amount
-    printer_power_kw: Amount
-    machine_eur_per_hour: Amount
-    labour_eur_per_hour: Amount
     price_multiplier: Amount
     rounding_rule: RoundingRule
     cost_window: int
@@ -59,9 +56,6 @@ class RatesUpdate(IgnoresNullForRequiredColumns):
     # Refuse, not ignore, the prices that belong to Bambuddy's settings.
     model_config = ConfigDict(extra="forbid")
 
-    printer_power_kw: OptionalAmount = None
-    machine_eur_per_hour: OptionalAmount = None
-    labour_eur_per_hour: OptionalAmount = None
     price_multiplier: OptionalAmount = None
     rounding_rule: RoundingRule | None = None
     cost_window: int | None = Field(default=None, ge=1, le=100)
@@ -183,7 +177,6 @@ class ProductIn(BaseModel):
     sku: str | None = Field(default=None, max_length=64)
     description: str | None = None
     reference_grams: OptionalAmount = Field(default=None, ge=0)
-    labour_minutes: Amount = Field(default=Decimal(0), ge=0)
     multiplier: OptionalAmount = Field(default=None, gt=0)
     rounding_rule: RoundingRule | None = None
     manual_price: OptionalAmount = Field(default=None, ge=0)
@@ -200,7 +193,6 @@ class ProductUpdate(IgnoresNullForRequiredColumns):
     sku: str | None = Field(default=None, max_length=64)
     description: str | None = None
     reference_grams: OptionalAmount = Field(default=None, ge=0)
-    labour_minutes: OptionalAmount = Field(default=None, ge=0)
     multiplier: OptionalAmount = Field(default=None, gt=0)
     rounding_rule: RoundingRule | None = None
     manual_price: OptionalAmount = Field(default=None, ge=0)
@@ -221,7 +213,6 @@ class ProductCostOut(BaseModel):
     good_pieces: int
     rejected_pieces: int
     production_per_piece: OptionalAmount
-    labour_per_piece: Amount
     extras_per_piece: Amount
     cost_per_piece: OptionalAmount
     multiplier: Amount
@@ -236,7 +227,6 @@ class ProductOut(BaseModel):
     description: str | None
     has_photo: bool
     reference_grams: OptionalAmount
-    labour_minutes: Amount
     multiplier: OptionalAmount
     rounding_rule: RoundingRule | None
     manual_price: OptionalAmount
@@ -266,7 +256,6 @@ class QuoteIn(BaseModel):
     print_minutes_per_plate: Amount = Field(ge=0)
     pieces_per_plate: int = Field(ge=1, le=10_000)
     quantity: int = Field(ge=1, le=100_000)
-    labour_minutes_per_piece: Amount = Field(default=Decimal(0), ge=0)
     extras_per_piece: Amount = Field(default=Decimal(0), ge=0)
     multiplier: OptionalAmount = Field(default=None, gt=0)
     rounding_rule: RoundingRule | None = None
@@ -277,7 +266,7 @@ class QuoteOut(BaseModel):
     plates: int
     plate_filament: Amount
     plate_energy: Amount
-    plate_machine: Amount
+    plate_machine: Amount = Decimal(0)  # only in quotes saved when Tarifas had a wear rate
     plate_total: Amount
     unit_cost: Amount
     unit_price: PriceOut
@@ -339,6 +328,23 @@ class SaleOut(BaseModel):
     notes: str | None
 
 
+class ExpenseIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    amount: Amount = Field(gt=0)
+    spent_on: date
+    notes: str | None = None
+
+
+class ExpenseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    amount: Cents
+    spent_on: date
+    notes: str | None
+
+
 class AdjustmentIn(BaseModel):
     product_id: int
     quantity: int = Field(ge=-100_000, le=100_000)  # signed: + found, - lost or given away
@@ -396,6 +402,7 @@ class MonthOut(BaseModel):
     failed_grams: Amount
     production_cost: Cents
     failure_expense: Cents
+    purchases: Cents
     pieces_good: int
     pieces_rejected: int
     units_sold: int
