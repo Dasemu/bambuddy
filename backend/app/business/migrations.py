@@ -13,7 +13,7 @@ import logging
 import math
 from collections.abc import Awaitable, Callable
 
-from sqlalchemy import insert, inspect, select, text, update
+from sqlalchemy import Table, insert, inspect, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.schema import CreateColumn
 
@@ -74,8 +74,17 @@ async def _prices_to_upstream(conn: AsyncConnection) -> None:
         await upsert_setting(conn, Settings, key, str(float(value)))
 
 
+async def _add_columns(conn: AsyncConnection, table: Table, *names: str) -> None:
+    """Add the columns the table does not have yet, as the model defines them."""
+    have = await conn.run_sync(lambda c: {col["name"] for col in inspect(c).get_columns(table.name)})
+    for name in names:
+        if name not in have:
+            ddl = str(CreateColumn(table.c[name]).compile(dialect=conn.dialect))
+            await conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {ddl}"))
+
+
 async def _expense_details(conn: AsyncConnection) -> None:
-    """Step 3: category, shop and spool of an expense.
+    """Step 3: category, shop and spool of an expense, and the personal part of a print.
 
     From here on, a priced spool of the inventory is a cost. The spools that had
     no price before that were not bought by the business: they start left out, so
@@ -83,12 +92,9 @@ async def _expense_details(conn: AsyncConnection) -> None:
     """
     from backend.app.models.spool import Spool
 
+    await _add_columns(conn, Base.metadata.tables["biz_print"], "personal_part")
     table = Base.metadata.tables["biz_expense"]
-    have = await conn.run_sync(lambda c: {col["name"] for col in inspect(c).get_columns(table.name)})
-    for name in ("category", "shop", "spool_ref", "hidden"):
-        if name not in have:
-            ddl = str(CreateColumn(table.c[name]).compile(dialect=conn.dialect))
-            await conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {ddl}"))
+    await _add_columns(conn, table, "category", "shop", "spool_ref", "hidden")
     index = next(i for i in table.indexes if i.name == "uq_biz_expense_spool_ref")
     await conn.run_sync(lambda c: index.create(c, checkfirst=True))
 

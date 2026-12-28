@@ -176,6 +176,14 @@ function PrintCard({ print, onAllocate, onDelete }: { print: Print; onAllocate: 
               <span className="tabular-nums">{formatEur(a.cost_share)}</span>
             </li>
           ))}
+          {Number(print.personal_grams) > 0 && (
+            <li className="flex justify-between gap-2 text-bambu-gray">
+              <span>
+                {t('prints.personalPart')} · {t('common.grams', { value: formatDecimal(print.personal_grams, 1) })}
+              </span>
+              <span className="tabular-nums">{formatEur(print.personal_cost)}</span>
+            </li>
+          )}
         </ul>
       ) : (
         <p className="text-xs text-bambu-gray">{t('prints.unallocated')}</p>

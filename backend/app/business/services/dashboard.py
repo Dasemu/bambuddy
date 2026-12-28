@@ -106,18 +106,20 @@ def utc_bounds(first: str, last: str, tz: ZoneInfo) -> tuple[datetime, datetime]
 
 
 def add_print(fig: MonthFigures, record: BizPrint) -> None:
+    fig.personal_grams += record.personal_grams
+    fig.personal_cost += record.personal_cost
     if record.unallocated:
-        fig.personal_grams += record.total_grams
-        fig.personal_cost += record.total_cost
         return
+    grams = record.total_grams - record.personal_grams
+    cost = record.total_cost - record.personal_cost
     fig.prints += 1
-    fig.filament_grams += record.total_grams
+    fig.filament_grams += grams
     if record.is_expense:
         fig.failed_prints += 1
-        fig.failed_grams += record.total_grams
-        fig.failure_expense += record.total_cost
+        fig.failed_grams += grams
+        fig.failure_expense += cost
     else:
-        fig.production_cost += record.total_cost
+        fig.production_cost += cost
         for allocation in record.allocations:
             fig.pieces_good += allocation.good
             fig.pieces_rejected += allocation.rejected

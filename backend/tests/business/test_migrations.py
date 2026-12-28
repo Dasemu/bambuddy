@@ -118,6 +118,7 @@ async def test_step_3_adds_expense_details_and_leaves_unpriced_spools_out(test_e
         await migrations.run_migrations(conn)
         # The table as the previous release made it.
         await conn.execute(text("DROP TABLE biz_expense"))
+        await conn.execute(text("ALTER TABLE biz_print DROP COLUMN personal_part"))
         await conn.execute(
             text(
                 "CREATE TABLE biz_expense (id INTEGER PRIMARY KEY, name VARCHAR(200) NOT NULL, amount BIGINT NOT NULL,"
@@ -134,6 +135,9 @@ async def test_step_3_adds_expense_details_and_leaves_unpriced_spools_out(test_e
         e = models.BizExpense
         rows = (await conn.execute(select(e.name, e.category, e.spool_ref, e.hidden).order_by(e.id))).all()
         indexes = await conn.run_sync(lambda c: {i["name"] for i in inspect(c).get_indexes("biz_expense")})
+        assert "personal_part" in await conn.run_sync(
+            lambda c: {col["name"] for col in inspect(c).get_columns("biz_print")}
+        )
     assert rows == [("Correa", "other", None, False), ("PETG", "spool", 1, True)]
     assert "uq_biz_expense_spool_ref" in indexes
 

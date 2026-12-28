@@ -80,6 +80,7 @@ const en = {
     filterExpense: 'Failed and cancelled',
     expense: 'General expense',
     unallocated: 'Personal use: it does not count for the business until you assign it to a product.',
+    personalPart: 'Personal use',
     assign: 'Assign to products',
     total: 'Total cost',
     filament: 'Filament',
@@ -115,7 +116,8 @@ const en = {
     grams: 'Grams (optional)',
     share: 'Cost share',
     addProduct: 'Add product',
-    expenseNote: 'Failed and cancelled prints are a monthly expense and are not assigned to products.',
+    personal: 'Personal use (g, of {{total}})',
+    personalHelp: 'If something on the plate was yours. Its cost is not charged to the products.',
   },
   quote: {
     title: 'Quote calculator',

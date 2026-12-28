@@ -325,8 +325,13 @@ class AllocationRequest:
     grams_override: Decimal | None = None
 
 
-async def set_allocations(db: AsyncSession, record: BizPrint, requests: list[AllocationRequest]) -> BizPrint:
-    """Replace the print's split between products and recompute the shares."""
+async def set_allocations(
+    db: AsyncSession, record: BizPrint, requests: list[AllocationRequest], personal: Decimal = ZERO
+) -> BizPrint:
+    """Replace the print's split and recompute the shares. ``personal`` grams are left out of them."""
+    personal = quantize_unit(personal)
+    if personal < 0 or (requests and personal and personal >= record.total_grams):
+        raise PrintError("The personal grams must be fewer than the print's.")
     if record.is_expense and any(r.good for r in requests):
         raise PrintError("A failed or cancelled print has no good pieces.")
     seen = set()
@@ -354,9 +359,10 @@ async def set_allocations(db: AsyncSession, record: BizPrint, requests: list[All
         for r in requests
     ]
     weights = costing.allocation_weights(inputs)
-    shares = costing.split_amount(record.total_cost, weights)
     record.allocations.clear()
     await db.flush()
+    record.personal_part = personal if requests else ZERO
+    shares = costing.split_amount(record.total_cost - record.cost_of(record.personal_part), weights)
     for req, weight, share in zip(requests, weights, shares, strict=True):
         record.allocations.append(
             BizAllocation(

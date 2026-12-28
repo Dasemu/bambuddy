@@ -93,6 +93,7 @@ const es = {
     filterExpense: 'Fallidas y canceladas',
     expense: 'Gasto general',
     unallocated: 'Uso propio: no cuenta en el negocio hasta que la asignes a un producto.',
+    personalPart: 'Uso propio',
     assign: 'Asignar a productos',
     total: 'Coste total',
     filament: 'Filamento',
@@ -128,7 +129,8 @@ const es = {
     grams: 'Gramos (opcional)',
     share: 'Parte del coste',
     addProduct: 'Añadir producto',
-    expenseNote: 'Las impresiones fallidas o canceladas cuentan como gasto del mes y no se asignan a productos.',
+    personal: 'De uso propio (g, de {{total}})',
+    personalHelp: 'Si en la placa había algo tuyo. Su coste no se carga a los productos.',
   },
   quote: {
     title: 'Calculadora de presupuestos',

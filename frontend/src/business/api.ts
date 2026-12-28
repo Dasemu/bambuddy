@@ -83,6 +83,9 @@ export interface Print {
   allocations: Allocation[];
   /** Not assigned to a product: their own use, out of the business figures. */
   unallocated: boolean;
+  /** Everything when unassigned; else the part left as personal use. */
+  personal_grams: Dec;
+  personal_cost: Dec;
 }
 
 /** A print that just ended. It is copied, with its cost, at `ready_at`. */
@@ -424,8 +427,8 @@ export const businessApi = {
   syncPrints: () => call<{ imported: number; settling: SettlingPrint[] }>('/prints/sync', { method: 'POST' }),
   createPrint: (data: ManualPrintIn) => call<Print>('/prints', json('POST', data)),
   deletePrint: (id: number) => call<void>(`/prints/${id}`, { method: 'DELETE' }),
-  setAllocations: (id: number, allocations: AllocationIn[]) =>
-    call<Print>(`/prints/${id}/allocations`, json('PUT', allocations)),
+  setAllocations: (id: number, allocations: AllocationIn[], personalGrams: string) =>
+    call<Print>(`/prints/${id}/allocations?personal_grams=${encodeURIComponent(personalGrams)}`, json('PUT', allocations)),
 
   getProducts: (includeInactive: boolean) =>
     call<Product[]>(`/products${includeInactive ? '?include_inactive=true' : ''}`),

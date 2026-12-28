@@ -8,10 +8,23 @@ the ``Money`` column type (exact Decimal, 4 decimal places).
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, func
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from backend.app.business.money import Money
+from backend.app.business.money import ZERO, Money, quantize_unit
 from backend.app.core.database import Base
 
 PRINT_STATUSES = ("completed", "failed", "cancelled")
@@ -98,6 +111,8 @@ class BizPrint(Base):
     total_cost: Mapped[Decimal] = mapped_column(Money)
     rate_set_id: Mapped[int] = mapped_column(ForeignKey("biz_rate_set.id"))
     thumbnail_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Grams of an assigned print that were for the owners, not for the products.
+    personal_part: Mapped[Decimal] = mapped_column(Money, default=ZERO, server_default=text("0"))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
@@ -112,6 +127,18 @@ class BizPrint(Base):
     def unallocated(self) -> bool:
         """Not assigned to a product: the owners' own use, not the business's."""
         return not self.allocations
+
+    @property
+    def personal_grams(self) -> Decimal:
+        return self.total_grams if self.unallocated else self.personal_part
+
+    @property
+    def personal_cost(self) -> Decimal:
+        return self.total_cost if self.unallocated else self.cost_of(self.personal_part)
+
+    def cost_of(self, grams: Decimal) -> Decimal:
+        """The cost of some of the print's grams, in proportion."""
+        return quantize_unit(self.total_cost * grams / self.total_grams) if grams else ZERO
 
     @property
     def is_expense(self) -> bool:

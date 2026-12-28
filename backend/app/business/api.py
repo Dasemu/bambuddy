@@ -38,7 +38,7 @@ from backend.app.business.models import (
     BizSale,
     BizStockMovement,
 )
-from backend.app.business.money import quantize_cents, quantize_unit, to_decimal
+from backend.app.business.money import ZERO, quantize_cents, quantize_unit, to_decimal
 from backend.app.business.services import (
     dashboard as dashboard_service,
     expenses as expense_service,
@@ -237,6 +237,8 @@ def _print_out(record: BizPrint) -> schemas.PrintOut:
             for a in record.allocations
         ],
         unallocated=record.unallocated,
+        personal_grams=record.personal_grams,
+        personal_cost=record.personal_cost,
     )
 
 
@@ -354,9 +356,16 @@ async def delete_print(print_id: int, _user: Manager, db: Db):
 
 
 @router.put("/prints/{print_id}/allocations", response_model=schemas.PrintOut)
-async def put_allocations(print_id: int, body: list[schemas.AllocationIn], _user: Manager, db: Db):
-    """Assign a print to products, which makes all of it count for the business. An empty list makes it personal use.
-    A failed or cancelled print takes only rejected pieces. Mixed plates split by grams.
+async def put_allocations(
+    print_id: int,
+    body: list[schemas.AllocationIn],
+    _user: Manager,
+    db: Db,
+    personal_grams: Annotated[Decimal, Query(ge=0)] = ZERO,
+):
+    """Assign a print to products, which makes it count for the business. An empty list makes it all personal use, and
+    ``personal_grams`` only that part: its cost stays out of the products. A failed or cancelled print takes only
+    rejected pieces. Mixed plates split by grams.
     """
     record = await _get_print(db, print_id)
     try:
@@ -369,6 +378,7 @@ async def put_allocations(print_id: int, body: list[schemas.AllocationIn], _user
                 )
                 for a in body
             ],
+            personal=personal_grams,
         )
     except print_service.PrintError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1016,7 +1026,7 @@ async def export_csv(
     elif dataset == "prints":
         header = [
             "id", "started_at", "name", "status", "source", "duration_minutes", "grams", "energy_kwh",
-            "filament_cost", "energy_cost", "machine_cost", "total_cost", "general_expense", "personal", "products", "rate_set_id",
+            "filament_cost", "energy_cost", "machine_cost", "total_cost", "general_expense", "personal_grams", "products", "rate_set_id",
         ]  # fmt: skip
         records = (
             (
@@ -1044,7 +1054,7 @@ async def export_csv(
                 r.machine_cost,
                 r.total_cost,
                 r.is_expense,
-                r.unallocated,
+                r.personal_grams,
                 " | ".join(f"{a.product.name} ({a.good}+{a.rejected})" for a in r.allocations),
                 r.rate_set_id,
             ]  # fmt: skip

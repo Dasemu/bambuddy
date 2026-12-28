@@ -111,6 +111,27 @@ class TestDashboardApi:
             assert (await async_client.put(split, json=body)).status_code == 200
             assert (await async_client.get(url)).json()["totals"]["prints"] == prints
 
+    async def test_personal_part_of_a_mixed_plate(self, async_client: AsyncClient):
+        """85 g costing 1.748, of which 17 g (a fifth) were for the owners."""
+        product = await self._seed(async_client)
+        url = f"{API}/dashboard?first=2026-12&last=2026-12"
+        before = (await async_client.get(url)).json()["totals"]
+        mixed = await _manual_print(async_client, started_at="2026-12-07T10:00:00+00:00")
+        split = f"{API}/prints/{mixed['id']}/allocations"
+        body = [{"product_id": product["id"], "good": 1}]
+        for too_much in ("85", "-1"):
+            assert (await async_client.put(f"{split}?personal_grams={too_much}", json=body)).status_code == 422
+        out = (await async_client.put(f"{split}?personal_grams=17", json=body)).json()
+        assert (out["personal_grams"], out["personal_cost"]) == ("17.0000", "0.3496")
+        assert out["allocations"][0]["cost_share"] == "1.3984"
+        after = (await async_client.get(url)).json()["totals"]
+        assert (after["personal_grams"], after["personal_cost"]) == ("17.0000", "0.35")
+        assert (before["filament_grams"], after["filament_grams"]) == ("170.0000", "238.0000")
+        assert (before["production_cost"], after["production_cost"]) == ("1.75", "3.15")  # 1.748 + 1.3984
+        # Without the split, all of it is personal; assigned again, none is.
+        assert (await async_client.put(split, json=[])).json()["personal_grams"] == "85.0000"
+        assert (await async_client.put(split, json=body)).json()["personal_grams"] == "0.0000"
+
     async def test_balance_is_sales_minus_what_was_paid(self, async_client: AsyncClient):
         product = await self._seed(async_client)
         before = (await async_client.get(f"{API}/products/{product['id']}")).json()["cost"]

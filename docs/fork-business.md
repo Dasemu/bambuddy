@@ -23,11 +23,13 @@ API key with access (see [API keys and MCP](#api-keys-and-mcp)).
    owners' own use**, whatever its result: it counts in no figure of the
    business, though its spool is still a cost in full, as that was paid. So a
    failed print is an expense only once it is assigned, with rejected pieces
-   and no good ones. Assigning a print makes all of it count.
+   and no good ones. Of an assigned print, a part in grams can be left
+   as personal use: its cost, in proportion, is not charged to the products.
 3. **Plate split**: a print is assigned to one or more products
    with good and rejected pieces. Each product's share follows its grams:
    pieces (good + rejected) × the product's reference grams per piece, or a
-   grams value edited by hand. Shares always add up exactly to the print cost.
+   grams value edited by hand. Shares always add up exactly to the print cost
+   less its personal part.
 4. **Cost per good piece** = share ÷ good pieces (rejected pieces make the good
    ones dearer) + extras per piece.
    A product's cost is the weighted average of its last N production runs
@@ -121,7 +123,7 @@ grams scaled to the grams really used; the total grams as one line.
 | `GET /rates`, `PUT /rates`, `GET /rates/history` | Rates |
 | `GET /spools` | Inventory spools with the €/kg prints use |
 | `GET /prints` (`status`, `unallocated`, `expense`, dates), `POST /prints`, `POST /prints/import`, `POST /prints/sync` | List, manual entry, import |
-| `GET/PATCH/DELETE /prints/{id}`, `PUT /prints/{id}/allocations` | One print, plate split |
+| `GET/PATCH/DELETE /prints/{id}`, `PUT /prints/{id}/allocations` (`personal_grams`) | One print, plate split |
 | `GET/POST /products`, `GET/PATCH/DELETE /products/{id}` | Catalogue with cost and price |
 | `POST/GET/DELETE /products/{id}/photo` | Product photo (JPEG, max 1600 px) |
 | `POST /quote` | Estimate from slicer grams, time and quantity |
@@ -204,7 +206,8 @@ Europe/Madrid (stored times are UTC). Per month:
 - gross profit = revenue − fees − cost of sales; net profit (the balance) =
   revenue − fees − costs paid;
 - failure rate = failed and cancelled prints / all prints;
-- personal use: grams and cost of the prints not assigned to a product.
+- personal use: grams and cost of the prints not assigned to a product, and the part
+  left out of the assigned ones.
 
 Top products rank by revenue, then pieces sold and produced; their profit
 counts only sales whose cost was known.

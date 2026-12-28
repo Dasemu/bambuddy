@@ -149,6 +149,8 @@ class PrintOut(BaseModel):
     filaments: list[FilamentOut]
     allocations: list[AllocationOut]
     unallocated: bool
+    personal_grams: Amount
+    personal_cost: Amount
 
 
 class ImportResult(BaseModel):
