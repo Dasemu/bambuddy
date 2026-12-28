@@ -110,6 +110,7 @@ from backend.app.core.database import async_session, engine, init_db
 from backend.app.core.static_assets import AssetStaticFiles
 from backend.app.core.tasks import spawn_background_task
 from backend.app.core.websocket import ws_manager
+from backend.app.local_slicer import local_slicer_startup  # fork: local slicer
 from backend.app.mcp_server import install_mcp_endpoint
 from backend.app.services import (
     kprofile_drift,
@@ -13280,6 +13281,7 @@ async def lifespan(app: FastAPI):
 
     await init_db()
     await business_startup()  # fork: business module
+    await local_slicer_startup()  # fork: local slicer
 
     # Browser download tokens expire after five minutes. Remove abandoned
     # prepared ZIPs at startup as well as before each new preparation so a
