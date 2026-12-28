@@ -1,10 +1,13 @@
 """API keys in the business module: access given per key, over REST and MCP."""
 
 import pytest
+from fastapi.routing import APIRoute
 from httpx import AsyncClient
 from sqlalchemy import select, update
 
+from backend.app.business.api import router
 from backend.app.business.models import BizApiKeyAccess
+from backend.app.mcp_server.tools import route_permissions
 from backend.app.models.api_key import APIKey
 from backend.app.models.user import User
 
@@ -95,6 +98,12 @@ async def test_deploys_and_the_access_itself_stay_with_admins(async_client: Asyn
     assert (await async_client.get(f"{API}/api-keys/access", headers=key)).status_code == 403
     resp = await async_client.put(f"{API}/api-keys/{key_id}/access", json={"can_manage": True}, headers=key)
     assert resp.status_code == 403
+
+
+def test_only_deploys_and_key_access_are_left_to_admins():
+    """A new route takes Reader or Manager, or an assistant could not use it."""
+    admin_only = {r.path for r in router.routes if isinstance(r, APIRoute) and route_permissions(r)[1]}
+    assert admin_only == {f"/business{p}" for p in ("/system/deploy", "/api-keys/access", "/api-keys/{key_id}/access")}
 
 
 async def test_taking_access_away_applies_at_once(async_client: AsyncClient, admin):
