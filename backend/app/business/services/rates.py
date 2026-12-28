@@ -18,19 +18,11 @@ from backend.app.business.money import quantize_unit, to_decimal
 UPSTREAM_FIELDS = {"filament_eur_per_kg": "default_filament_cost", "energy_eur_per_kwh": "energy_cost_per_kwh"}
 
 # Rates edited in the module.
-RATE_FIELDS = (
-    "printer_power_kw",
-    "machine_eur_per_hour",
-    "labour_eur_per_hour",
-    "price_multiplier",
-)
+RATE_FIELDS = ("price_multiplier",)
 
 DEFAULTS = {
     "filament_eur_per_kg": Decimal("25"),
     "energy_eur_per_kwh": Decimal("0.15"),
-    "printer_power_kw": Decimal("0.12"),  # Bambu Lab P1S average while printing PLA
-    "machine_eur_per_hour": Decimal("0.30"),
-    "labour_eur_per_hour": Decimal("15"),
     "price_multiplier": Decimal("2.5"),
 }
 
@@ -103,9 +95,6 @@ def to_rates(row: BizRateSet) -> Rates:
     return Rates(
         filament_eur_per_kg=row.filament_eur_per_kg,
         energy_eur_per_kwh=row.energy_eur_per_kwh,
-        printer_power_kw=row.printer_power_kw,
-        machine_eur_per_hour=row.machine_eur_per_hour,
-        labour_eur_per_hour=row.labour_eur_per_hour,
         price_multiplier=row.price_multiplier,
         rounding_rule=RoundingRule(row.rounding_rule),
     )

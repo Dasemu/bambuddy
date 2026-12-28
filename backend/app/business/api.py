@@ -21,6 +21,7 @@ from backend.app.business.config import business_timezone
 from backend.app.business.models import (
     BizAllocation,
     BizChannel,
+    BizExpense,
     BizPrint,
     BizProduct,
     BizProductExtra,
@@ -313,7 +314,6 @@ def _cost_out(cost: ProductCost) -> schemas.ProductCostOut:
         good_pieces=cost.good_pieces,
         rejected_pieces=cost.rejected_pieces,
         production_per_piece=cost.production_per_piece,
-        labour_per_piece=cost.labour_per_piece,
         extras_per_piece=cost.extras_per_piece,
         cost_per_piece=cost.cost_per_piece,
         multiplier=cost.multiplier,
@@ -340,7 +340,6 @@ async def _product_out(db: AsyncSession, product: BizProduct, rate_set=None) -> 
         "description": product.description,
         "has_photo": bool(product.photo_path),
         "reference_grams": product.reference_grams,
-        "labour_minutes": product.labour_minutes,
         "multiplier": product.multiplier,
         "rounding_rule": product.rounding_rule,
         "manual_price": product.manual_price,
@@ -429,7 +428,7 @@ async def update_product(product_id: int, body: schemas.ProductUpdate, _user: Ad
             value = value or None
         elif field == "rounding_rule" and value is not None:
             value = value.value
-        elif field in ("labour_minutes", "active") and value is None:
+        elif field == "active" and value is None:
             continue
         setattr(product, field, value)
     if body.extras is not None:
@@ -509,12 +508,12 @@ async def _quote(db: AsyncSession, body: schemas.QuoteIn) -> schemas.QuoteOut:
             print_seconds_per_plate=int(body.print_minutes_per_plate * 60),
             pieces_per_plate=body.pieces_per_plate,
             quantity=body.quantity,
-            labour_minutes_per_piece=body.labour_minutes_per_piece,
             extras_per_piece=body.extras_per_piece,
             multiplier=body.multiplier,
             rounding_rule=body.rounding_rule,
         ),
         to_rates(rate_set),
+        await print_service.average_power_kw(db),
     )
     price = result.unit_price
     return schemas.QuoteOut(
@@ -707,6 +706,39 @@ async def delete_sale(sale_id: int, _user: AdminUser, db: Db):
     await sales_service.delete_sale(db, sale)
 
 
+# --- Expenses ---------------------------------------------------------------------
+
+
+@router.get("/expenses", response_model=list[schemas.ExpenseOut])
+async def list_expenses(_user: AdminUser, db: Db, limit: Annotated[int, Query(ge=1, le=1000)] = 200):
+    """Purchases for the business (spare parts, tools...), newest first."""
+    query = select(BizExpense).order_by(BizExpense.spent_on.desc(), BizExpense.id.desc()).limit(limit)
+    return (await db.execute(query)).scalars().all()
+
+
+@router.post("/expenses", response_model=schemas.ExpenseOut, status_code=201)
+async def create_expense(body: schemas.ExpenseIn, _user: AdminUser, db: Db):
+    """Record a purchase. It lowers that month's net profit, not the cost of any piece.
+
+    Not for filament: each print already counts what it used.
+    """
+    expense = BizExpense(**body.model_dump())
+    db.add(expense)
+    await db.flush()
+    return expense
+
+
+@router.delete("/expenses/{expense_id}", status_code=204)
+async def delete_expense(expense_id: int, _user: AdminUser, db: Db):
+    expense = await db.get(BizExpense, expense_id)
+    if expense is None:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    await db.delete(expense)
+
+
+# --- Stock ------------------------------------------------------------------------
+
+
 @router.get("/stock", response_model=list[schemas.StockOut])
 async def list_stock(_user: AdminUser, db: Db, include_inactive: bool = False):
     """Stock per product, with its value at the current cost per piece."""
@@ -802,6 +834,7 @@ def _month_out(fig: dashboard_service.MonthFigures) -> schemas.MonthOut:
         failed_grams=fig.failed_grams,
         production_cost=fig.production_cost,
         failure_expense=fig.failure_expense,
+        purchases=fig.purchases,
         pieces_good=fig.pieces_good,
         pieces_rejected=fig.pieces_rejected,
         units_sold=fig.units_sold,
@@ -839,7 +872,7 @@ async def get_dashboard(_user: AdminUser, db: Db, first: Month = None, last: Mon
     )
 
 
-EXPORTS = ("monthly", "prints", "sales", "products", "stock")
+EXPORTS = ("monthly", "prints", "sales", "expenses", "products", "stock")
 
 
 @router.get("/export/{dataset}.csv")
@@ -851,8 +884,8 @@ async def export_csv(
     last: Month = None,
     style: CsvStyle = CsvStyle.EXCEL,
 ):
-    """Download data as CSV. monthly, prints and sales take the period; products
-    and stock are as of now."""
+    """Download data as CSV. monthly, prints, sales and expenses take the period;
+    products and stock are as of now."""
     if dataset not in EXPORTS:
         raise HTTPException(status_code=404, detail="Unknown export")
     tz = business_timezone()
@@ -932,13 +965,18 @@ async def export_csv(
             ]  # fmt: skip
             for s in sales
         ]
+    elif dataset == "expenses":
+        header = ["id", "spent_on", "name", "amount", "notes"]
+        query = select(BizExpense).where(*dashboard_service.expense_period(first, last))
+        expenses = (await db.execute(query.order_by(BizExpense.spent_on, BizExpense.id))).scalars().all()
+        rows = [[e.id, e.spent_on.isoformat(), e.name, quantize_cents(e.amount), e.notes] for e in expenses]
     else:
         levels = await sales_service.stock_levels(db)
         rate_set = await current_rate_set(db)
         products = (await db.execute(select(BizProduct).order_by(func.lower(BizProduct.name)))).scalars().all()
         if dataset == "products":
             header = [
-                "id", "name", "sku", "active", "reference_grams", "labour_minutes", "extras_per_piece",
+                "id", "name", "sku", "active", "reference_grams", "extras_per_piece",
                 "cost_per_piece", "multiplier", "rounding_rule", "manual_price", "price", "margin", "margin_pct", "stock",
             ]  # fmt: skip
             rows = []
@@ -953,7 +991,6 @@ async def export_csv(
                         p.sku,
                         p.active,
                         p.reference_grams,
-                        p.labour_minutes,
                         cost.extras_per_piece,
                         cost.cost_per_piece,
                         cost.multiplier,

@@ -2,11 +2,12 @@ import { useEffect } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Boxes, Calculator, LayoutDashboard, Package, Printer, ShoppingCart, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { Boxes, Calculator, LayoutDashboard, Package, Printer, Receipt, ShoppingCart, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { businessApi } from './api';
 import { BUSINESS_NS } from './i18n/register';
 import { DashboardTab } from './pages/DashboardTab';
+import { ExpensesTab } from './pages/ExpensesTab';
 import { PrintsTab } from './pages/PrintsTab';
 import { ProductsTab } from './pages/ProductsTab';
 import { QuoteTab } from './pages/QuoteTab';
@@ -19,6 +20,7 @@ const TABS: { path: string; icon: LucideIcon; label: string }[] = [
   { path: 'products', icon: Package, label: 'tabs.products' },
   { path: 'prints', icon: Printer, label: 'tabs.prints' },
   { path: 'sales', icon: ShoppingCart, label: 'tabs.sales' },
+  { path: 'expenses', icon: Receipt, label: 'tabs.expenses' },
   { path: 'stock', icon: Boxes, label: 'tabs.stock' },
   { path: 'quote', icon: Calculator, label: 'tabs.quote' },
   { path: 'rates', icon: SlidersHorizontal, label: 'tabs.rates' },
@@ -73,6 +75,7 @@ export function BusinessPage() {
         <Route path="products" element={<ProductsTab />} />
         <Route path="prints" element={<PrintsTab />} />
         <Route path="sales" element={<SalesTab />} />
+        <Route path="expenses" element={<ExpensesTab />} />
         <Route path="stock" element={<StockTab />} />
         <Route path="quote" element={<QuoteTab />} />
         {/* Spool prices are set in the inventory. */}

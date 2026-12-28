@@ -17,7 +17,6 @@ interface Form {
   sku: string;
   description: string;
   referenceGrams: string;
-  labourMinutes: string;
   multiplier: string;
   rounding: RoundingRule | '';
   manualPrice: string;
@@ -30,7 +29,6 @@ const EMPTY: Form = {
   sku: '',
   description: '',
   referenceGrams: '',
-  labourMinutes: '0',
   multiplier: '',
   rounding: '',
   manualPrice: '',
@@ -44,7 +42,6 @@ function toForm(p: ProductDetail): Form {
     sku: p.sku ?? '',
     description: p.description ?? '',
     referenceGrams: decimalToInput(p.reference_grams),
-    labourMinutes: decimalToInput(p.labour_minutes),
     multiplier: decimalToInput(p.multiplier),
     rounding: p.rounding_rule ?? '',
     manualPrice: decimalToInput(p.manual_price),
@@ -114,14 +111,12 @@ export function ProductDialog({ productId, onClose, onSaved }: { productId: numb
   });
 
   const grams = parseDecimalInput(form.referenceGrams);
-  const labour = parseDecimalInput(form.labourMinutes);
   const multiplier = parseDecimalInput(form.multiplier);
   const manualPrice = parseDecimalInput(form.manualPrice);
   const extras = form.extras.map((e) => ({ name: e.name.trim(), unit_cost: parseDecimalInput(e.cost) }));
   const valid =
     form.name.trim() !== '' &&
     grams !== undefined &&
-    typeof labour === 'string' &&
     multiplier !== undefined &&
     (multiplier === null || Number(multiplier) > 0) &&
     manualPrice !== undefined &&
@@ -134,7 +129,6 @@ export function ProductDialog({ productId, onClose, onSaved }: { productId: numb
       sku: form.sku.trim() || null,
       description: form.description.trim() || null,
       reference_grams: grams,
-      labour_minutes: labour,
       multiplier,
       rounding_rule: form.rounding || null,
       manual_price: manualPrice,
@@ -206,7 +200,6 @@ export function ProductDialog({ productId, onClose, onSaved }: { productId: numb
           ) : (
             <>
               <Row label={t('products.production')} value={formatEur(cost.production_per_piece, true)} />
-              <Row label={t('products.labour')} value={formatEur(cost.labour_per_piece, true)} />
               <Row label={t('products.extrasLine')} value={formatEur(cost.extras_per_piece, true)} />
               <Row label={t('products.cost')} value={formatEur(cost.cost_per_piece, true)} strong />
               {price && (
@@ -233,9 +226,6 @@ export function ProductDialog({ productId, onClose, onSaved }: { productId: numb
         </Field>
         <Field label={t('products.referenceGrams')} help={t('products.referenceGramsHelp')}>
           <DecimalInput value={form.referenceGrams} onChange={(v) => setForm({ ...form, referenceGrams: v })} />
-        </Field>
-        <Field label={t('products.labourMinutes')}>
-          <DecimalInput value={form.labourMinutes} onChange={(v) => setForm({ ...form, labourMinutes: v })} />
         </Field>
         <Field
           label={t('products.multiplier')}

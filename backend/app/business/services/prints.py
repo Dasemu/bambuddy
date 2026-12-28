@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.business import costing
@@ -53,6 +53,25 @@ async def spool_eur_per_kg(db: AsyncSession, spool_id: int | None) -> Decimal | 
     return None
 
 
+async def average_power_kw(db: AsyncSession, printer_id: int | None = None) -> Decimal:
+    """Average draw while printing, from the prints a smart plug measured.
+
+    Of one printer, or of all of them when ``printer_id`` is None. A printer
+    never measured gets the general estimate, not another printer's average.
+    """
+    from backend.app.models.print_log import PrintLogEntry
+
+    query = select(func.sum(PrintLogEntry.energy_kwh), func.sum(PrintLogEntry.duration_seconds)).where(
+        PrintLogEntry.energy_kwh > 0, PrintLogEntry.duration_seconds > 0
+    )
+    if printer_id is not None:
+        query = query.where(PrintLogEntry.printer_id == printer_id)
+    kwh, seconds = (await db.execute(query)).one()
+    if not kwh or not seconds:
+        return costing.ESTIMATED_POWER_KW
+    return to_decimal(kwh) * costing.SECONDS_PER_HOUR / to_decimal(seconds)
+
+
 async def _build_filaments(db: AsyncSession, lines: list[FilamentLine], rates: costing.Rates):
     rows, uses = [], []
     for line in lines:
@@ -94,10 +113,13 @@ async def create_print(
     notes: str | None = None,
     rate_set: BizRateSet | None = None,
     energy_cost: Decimal | None = None,
-    machine_cost: Decimal | None = None,
+    machine_cost: Decimal = ZERO,
+    printer_id: int | None = None,
 ) -> BizPrint:
-    """``energy_cost`` and ``machine_cost`` are amounts Bambuddy already
-    recorded for the print; without them the rates apply."""
+    """``energy_cost`` and ``machine_cost`` are amounts Bambuddy already recorded
+    for the print. Without the first the rates apply; without the second the
+    printer has no wear cost. ``printer_id`` is the upstream printer whose
+    average power estimates the energy of an unmeasured print."""
     if status not in PRINT_STATUSES:
         raise PrintError(f"status must be one of {', '.join(PRINT_STATUSES)}")
     if duration_seconds < 0:
@@ -105,11 +127,10 @@ async def create_print(
     rate_set = rate_set or await current_rate_set(db)
     rates = to_rates(rate_set)
     rows, uses = await _build_filaments(db, filaments, rates)
-    cost = costing.plate_cost(uses, duration_seconds, measured_kwh, rates)
+    power = await average_power_kw(db, printer_id) if measured_kwh is None else costing.ESTIMATED_POWER_KW
+    cost = costing.plate_cost(uses, duration_seconds, measured_kwh, rates, wear=machine_cost, power_kw=power)
     if energy_cost is not None:
         cost = replace(cost, energy=energy_cost)
-    if machine_cost is not None:
-        cost = replace(cost, machine=machine_cost)
     record = BizPrint(
         source=source,
         print_log_entry_id=print_log_entry_id,
@@ -119,7 +140,7 @@ async def create_print(
         started_at=started_at,
         duration_seconds=duration_seconds,
         total_grams=sum((u.grams for u in uses), ZERO),
-        energy_kwh=quantize_unit(costing.energy_kwh(duration_seconds, measured_kwh, rates)),
+        energy_kwh=quantize_unit(costing.energy_kwh(duration_seconds, measured_kwh, power)),
         energy_measured=measured_kwh is not None,
         filament_cost=cost.filament,
         energy_cost=cost.energy,
@@ -221,7 +242,8 @@ async def import_print_log_entry(db: AsyncSession, entry, rate_set: BizRateSet |
         thumbnail_path=entry.thumbnail_path,
         rate_set=rate_set,
         energy_cost=quantize_unit(to_decimal(entry.energy_cost)) if has_energy_cost else None,
-        machine_cost=quantize_unit(to_decimal(entry.wear_cost)) if entry.wear_cost else None,
+        machine_cost=quantize_unit(to_decimal(entry.wear_cost)) if entry.wear_cost else ZERO,
+        printer_id=entry.printer_id,
     )
 
 

@@ -11,9 +11,6 @@ from backend.app.business.money import Money, quantize_cents, to_decimal
 RATES = c.Rates(
     filament_eur_per_kg=D("20"),
     energy_eur_per_kwh=D("0.20"),
-    printer_power_kw=D("0.12"),
-    machine_eur_per_hour=D("0.30"),
-    labour_eur_per_hour=D("15"),
     price_multiplier=D("2.5"),
     rounding_rule=c.RoundingRule.END_90,
 )
@@ -55,20 +52,21 @@ class TestMoney:
 
 class TestPlateCost:
     def test_hand_calculated_single_filament(self):
-        # 85 g at 20 EUR/kg = 1.70; 2 h at 0.12 kW = 0.24 kWh x 0.20 = 0.048; 2 h x 0.30 = 0.60
+        # 85 g at 20 EUR/kg = 1.70; 2 h at 0.12 kW = 0.24 kWh x 0.20 = 0.048
         cost = c.plate_cost([c.FilamentUse(D("85"), D("20"))], 7200, None, RATES)
         assert cost.filament == D("1.7000")
         assert cost.energy == D("0.0480")
-        assert cost.machine == D("0.6000")
-        assert cost.total == D("2.3480")
+        assert cost.machine == D("0")
+        assert cost.total == D("1.7480")
 
     def test_multi_filament_and_measured_energy(self):
         uses = [c.FilamentUse(D("120.5"), D("22.99")), c.FilamentUse(D("3.2"), D("35"))]
         # 0.1205 x 22.99 = 2.770295 ; 0.0032 x 35 = 0.112 -> 2.882295 -> 2.8823
-        cost = c.plate_cost(uses, 5400, D("0.31"), RATES)
+        cost = c.plate_cost(uses, 5400, D("0.31"), RATES, wear=D("0.45"))
         assert cost.filament == D("2.8823")
         assert cost.energy == D("0.0620")  # measured 0.31 kWh x 0.20
-        assert cost.machine == D("0.4500")  # 1.5 h x 0.30
+        assert cost.machine == D("0.4500")
+        assert cost.total == D("3.3943")
 
     def test_zero_duration(self):
         cost = c.plate_cost([], 0, None, RATES)
@@ -144,8 +142,7 @@ class TestPieceCost:
         assert c.unit_production_cost(D("2"), 0) is None
 
     def test_full_piece_cost(self):
-        # 0.50 production + 10 min at 15 EUR/h (2.50) + 0.80 extras
-        assert c.piece_cost(D("0.5"), D("10"), D("0.80"), RATES) == D("3.8000")
+        assert c.piece_cost(D("0.5"), D("0.80")) == D("1.3000")
 
 
 class TestRounding:
@@ -225,18 +222,17 @@ class TestQuote:
             print_seconds_per_plate=7200,
             pieces_per_plate=4,
             quantity=10,
-            labour_minutes_per_piece=D("10"),
             extras_per_piece=D("0.80"),
         )
         result = c.quote(q, RATES)
         assert result.plates == 3
-        assert result.plate.total == D("2.3480")
-        # 2.348 / 4 = 0.587 + 2.50 labour + 0.80 extras = 3.887
-        assert result.unit_cost == D("3.8870")
-        # 3.887 x 2.5 = 9.7175 -> next .90 = 9.90
-        assert result.unit_price.price == D("9.90")
-        assert result.total_cost == D("38.87")
-        assert result.total_price == D("99.00")
+        assert result.plate.total == D("1.7480")
+        # 1.748 / 4 = 0.437 + 0.80 extras = 1.237
+        assert result.unit_cost == D("1.2370")
+        # 1.237 x 2.5 = 3.0925 -> next .90 = 3.90
+        assert result.unit_price.price == D("3.90")
+        assert result.total_cost == D("12.37")
+        assert result.total_price == D("39.00")
 
     def test_quote_overrides(self):
         q = c.QuoteInput(
@@ -245,7 +241,6 @@ class TestQuote:
             print_seconds_per_plate=0,
             pieces_per_plate=1,
             quantity=1,
-            labour_minutes_per_piece=D("0"),
             extras_per_piece=D("0"),
             multiplier=D("3"),
             rounding_rule=c.RoundingRule.NONE,
@@ -255,11 +250,11 @@ class TestQuote:
         assert result.unit_price.price == D("9.00")
 
     def test_quote_matches_real_print_formulas(self):
-        q = c.QuoteInput(D("85"), None, 7200, 4, 4, D("10"), D("0.80"))
+        q = c.QuoteInput(D("85"), None, 7200, 4, 4, D("0.80"))
         quoted = c.quote(q, RATES)
         plate = c.plate_cost([c.FilamentUse(D("85"), RATES.filament_eur_per_kg)], 7200, None, RATES)
         share = c.split_amount(plate.total, [D("1")])[0]
-        real = c.piece_cost(c.unit_production_cost(share, 4), D("10"), D("0.80"), RATES)
+        real = c.piece_cost(c.unit_production_cost(share, 4), D("0.80"))
         assert quoted.unit_cost == real
 
     @pytest.mark.parametrize(("pieces", "qty"), [(0, 1), (1, 0)])

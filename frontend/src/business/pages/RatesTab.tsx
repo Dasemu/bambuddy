@@ -12,21 +12,10 @@ import { BUSINESS_NS } from '../i18n/register';
 import { ChannelsCard } from './ChannelsCard';
 import { DeployCard } from './DeployCard';
 
-const DECIMAL_FIELDS = [
-  ['printer_power_kw', 'rates.power'],
-  ['machine_eur_per_hour', 'rates.machine'],
-  ['labour_eur_per_hour', 'rates.labour'],
-  ['price_multiplier', 'rates.multiplier'],
-] as const;
-
-type DecimalKey = (typeof DECIMAL_FIELDS)[number][0];
-type Form = Record<DecimalKey, string> & { rounding_rule: RoundingRule; cost_window: string; note: string };
+type Form = { price_multiplier: string; rounding_rule: RoundingRule; cost_window: string; note: string };
 
 function toForm(r: Rates): Form {
   return {
-    printer_power_kw: decimalToInput(r.printer_power_kw),
-    machine_eur_per_hour: decimalToInput(r.machine_eur_per_hour),
-    labour_eur_per_hour: decimalToInput(r.labour_eur_per_hour),
     price_multiplier: decimalToInput(r.price_multiplier),
     rounding_rule: r.rounding_rule,
     cost_window: String(r.cost_window),
@@ -63,18 +52,18 @@ export function RatesTab() {
 
   if (!form) return <p className="text-bambu-gray">{t('common.loading')}</p>;
 
-  const parsed = DECIMAL_FIELDS.map(([key]) => [key, parseDecimalInput(form[key])] as const);
+  const multiplier = parseDecimalInput(form.price_multiplier);
   const windowOk = /^\d+$/.test(form.cost_window) && Number(form.cost_window) >= 1 && Number(form.cost_window) <= 100;
-  const valid = parsed.every(([, v]) => typeof v === 'string') && windowOk;
+  const valid = typeof multiplier === 'string' && windowOk;
 
   const submit = () => {
-    const data: RatesUpdate = {
+    if (typeof multiplier !== 'string') return;
+    save.mutate({
+      price_multiplier: multiplier,
       rounding_rule: form.rounding_rule,
       cost_window: Number(form.cost_window),
       note: form.note.trim() || null,
-    };
-    for (const [key, value] of parsed) if (typeof value === 'string') data[key] = value;
-    save.mutate(data);
+    });
   };
 
   return (
@@ -92,11 +81,9 @@ export function RatesTab() {
           </p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          {DECIMAL_FIELDS.map(([key, label]) => (
-            <Field key={key} label={t(label)} help={key === 'machine_eur_per_hour' ? t('rates.machineHelp') : undefined}>
-              <DecimalInput value={form[key]} onChange={(v) => setForm({ ...form, [key]: v })} />
-            </Field>
-          ))}
+          <Field label={t('rates.multiplier')}>
+            <DecimalInput value={form.price_multiplier} onChange={(v) => setForm({ ...form, price_multiplier: v })} />
+          </Field>
           <Field label={t('rates.rounding')}>
             <select
               className={inputClass}
@@ -133,8 +120,7 @@ export function RatesTab() {
                 <span className="text-bambu-gray">{r.created_at ? formatDateTime(r.created_at) : ''}</span>
               </div>
               <div className="text-bambu-gray-light">
-                {formatEur(r.filament_eur_per_kg)}/kg · {formatEur(r.energy_eur_per_kwh, true)}/kWh ·{' '}
-                {formatEur(r.machine_eur_per_hour)}/h · {formatEur(r.labour_eur_per_hour)}/h · ×{formatDecimal(r.price_multiplier)}
+                {formatEur(r.filament_eur_per_kg)}/kg · {formatEur(r.energy_eur_per_kwh, true)}/kWh · ×{formatDecimal(r.price_multiplier)}
               </div>
               {r.note && <div className="text-bambu-gray">{r.note}</div>}
             </li>
