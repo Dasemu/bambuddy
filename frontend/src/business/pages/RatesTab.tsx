@@ -10,7 +10,6 @@ import { DecimalInput, Field, IntInput, Row, inputClass } from '../components/fi
 import { decimalToInput, formatDateTime, formatDecimal, formatEur, parseDecimalInput } from '../format';
 import { BUSINESS_NS } from '../i18n/register';
 import { ChannelsCard } from './ChannelsCard';
-import { DeployCard } from './DeployCard';
 
 type Form = { price_multiplier: string; rounding_rule: RoundingRule; cost_window: string; note: string };
 
@@ -128,7 +127,6 @@ export function RatesTab() {
         </ul>
       </Card>
       <ChannelsCard />
-      <DeployCard />
     </div>
   );
 }

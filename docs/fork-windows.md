@@ -37,7 +37,7 @@ business module goes until the fork's installer is run again.
 
 ## Updating
 
-Negocio → Tarifas → **Actualizar el servidor** installs the latest full
+Ajustes → Actualizaciones → **Actualizar el servidor** installs the latest full
 release of the fork (prereleases are skipped). The card shows the installed
 version and the log of the last update. Behind the button:
 
@@ -101,7 +101,7 @@ never pushes.
 ## Troubleshooting
 
 - Service logs: `C:\ProgramData\Bambuddy\logs\`.
-- Update log: the card in Negocio → Tarifas, or
+- Update log: Ajustes → Actualizaciones, or
   `C:\ProgramData\Bambuddy\data\fork-deploy\last.log`; the installer's own
   log is `C:\ProgramData\BambuddyFork\installer.log`.
 - "Could not start the Windows updater": the service must run as LocalSystem

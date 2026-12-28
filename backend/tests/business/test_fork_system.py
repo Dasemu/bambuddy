@@ -42,6 +42,16 @@ class TestUpstreamUpdaterGuard:
         resp = await async_client.post("/api/v1/updates/apply/")
         assert resp.status_code == 409
 
+    async def test_check_never_offers_upstream(self, async_client: AsyncClient, db_session, monkeypatch):
+        from backend.app.api.routes.settings import set_setting
+
+        monkeypatch.setenv("FORK_BLOCK_UPSTREAM_UPDATER", "true")
+        await set_setting(db_session, "check_updates", "true")
+        await db_session.commit()
+        body = (await async_client.get("/api/v1/updates/check")).json()
+        assert body["update_available"] is False
+        assert body["latest_version"] is None
+
     async def test_apply_passes_through_when_flag_off(self, async_client: AsyncClient, monkeypatch):
         monkeypatch.setenv("FORK_BLOCK_UPSTREAM_UPDATER", "false")
         resp = await async_client.post("/api/v1/updates/apply")
