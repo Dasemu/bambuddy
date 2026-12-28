@@ -81,7 +81,19 @@ export interface Print {
   notes: string | null;
   filaments: FilamentLine[];
   allocations: Allocation[];
+  /** Not assigned to a product: their own use, out of the business figures. */
   unallocated: boolean;
+}
+
+/** A print that just ended. It is copied, with its cost, at `ready_at`. */
+export interface SettlingPrint {
+  print_log_entry_id: number;
+  name: string;
+  status: PrintStatus;
+  started_at: string;
+  duration_seconds: number;
+  total_grams: Dec;
+  ready_at: string;
 }
 
 export interface FilamentIn {
@@ -243,16 +255,24 @@ export interface SaleIn {
   notes?: string | null;
 }
 
-/** Something bought for the business. Lowers the month's net profit, not a piece's cost. */
+/** 'spool' is not entered by hand: priced spools of the inventory appear by themselves. */
+export const EXPENSE_CATEGORIES = ['part', 'tool', 'supplies', 'other'] as const;
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+/** Money the business paid. Counts in the month's balance, not in a piece's cost. */
 export interface Expense {
   id: number;
   name: string;
   amount: Dec;
   /** YYYY-MM-DD */
   spent_on: string;
+  category: ExpenseCategory | 'spool';
+  shop: string | null;
+  /** Set: its price, name and shop are changed in the inventory. */
+  spool_ref: number | null;
   notes: string | null;
 }
-export type ExpenseIn = Omit<Expense, 'id'>;
+export type ExpenseIn = Omit<Expense, 'id' | 'spool_ref' | 'category'> & { category: ExpenseCategory };
 
 export interface StockLine {
   product_id: number;
@@ -296,6 +316,9 @@ export interface MonthFigures {
   failure_rate: Dec | null;
   filament_grams: Dec;
   failed_grams: Dec;
+  /** Not in `filament_grams`. */
+  personal_grams: Dec;
+  personal_cost: Dec;
   production_cost: Dec;
   failure_expense: Dec;
   purchases: Dec;
@@ -391,7 +414,7 @@ export const businessApi = {
   },
   importPrints: () => call<{ imported: number; prints: Print[] }>('/prints/import', { method: 'POST' }),
   /** Copy new prints without being asked: leaves out the ones deleted here. */
-  syncPrints: () => call<{ imported: number }>('/prints/sync', { method: 'POST' }),
+  syncPrints: () => call<{ imported: number; settling: SettlingPrint[] }>('/prints/sync', { method: 'POST' }),
   createPrint: (data: ManualPrintIn) => call<Print>('/prints', json('POST', data)),
   deletePrint: (id: number) => call<void>(`/prints/${id}`, { method: 'DELETE' }),
   setAllocations: (id: number, allocations: AllocationIn[]) =>
@@ -426,6 +449,9 @@ export const businessApi = {
 
   getExpenses: () => call<Expense[]>('/expenses'),
   createExpense: (data: ExpenseIn) => call<Expense>('/expenses', json('POST', data)),
+  getExcludedSpools: () => call<Expense[]>('/expenses?excluded=true'),
+  restoreExpense: (id: number) => call<void>(`/expenses/${id}/restore`, { method: 'POST' }),
+  updateExpense: (id: number, data: Partial<ExpenseIn>) => call<Expense>(`/expenses/${id}`, json('PATCH', data)),
   deleteExpense: (id: number) => call<void>(`/expenses/${id}`, { method: 'DELETE' }),
 
   getDashboard: (first: string, last: string) => call<Dashboard>(`/dashboard?first=${first}&last=${last}`),

@@ -1,10 +1,8 @@
-import { useEffect } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Boxes, Calculator, LayoutDashboard, Package, Printer, Receipt, ShoppingCart, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { businessApi } from './api';
+import { usePrintSync } from './components/usePrintSync';
 import { BUSINESS_NS } from './i18n/register';
 import { DashboardTab } from './pages/DashboardTab';
 import { ExpensesTab } from './pages/ExpensesTab';
@@ -35,18 +33,7 @@ const BASE = '/business';
 export function BusinessPage() {
   const { t } = useTranslation(BUSINESS_NS);
   const { isAdmin } = useAuth();
-  const queryClient = useQueryClient();
-  // Bring in new prints on opening. A failure is not shown: the Prints tab has
-  // a button that does the same and reports it.
-  const { mutate: syncPrints } = useMutation({
-    mutationFn: businessApi.syncPrints,
-    onSuccess: ({ imported }) => {
-      if (imported) void queryClient.invalidateQueries({ queryKey: ['business'] });
-    },
-  });
-  useEffect(() => {
-    if (isAdmin) syncPrints();
-  }, [isAdmin, syncPrints]);
+  usePrintSync(isAdmin);
 
   if (!isAdmin) return <div className="p-4 md:p-8 text-bambu-gray">{t('adminOnly')}</div>;
 

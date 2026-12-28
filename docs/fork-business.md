@@ -17,12 +17,13 @@ are under `/api/v1/business` and need an admin (or authentication off).
    - Printer wear: the wear cost Bambuddy recorded for the print, from the
      printer's own hourly rate. A printer without one has no wear cost, and
      neither do manual prints and quotes.
-   - Purchases (spare parts, tools) are not part of any print or piece: they
-     lower the net profit of their month. Filament is not recorded as a
-     purchase, because each print already counts what it used.
 2. **Failed and cancelled prints** are a general expense of the month. They
-   cannot be assigned to products and do not raise any piece cost.
-3. **Plate split**: a completed print is assigned to one or more products
+   do not raise any piece cost. **A print not assigned to a product is the
+   owners' own use**, whatever its result: it counts in no figure of the
+   business, though its spool is still a cost in full, as that was paid. So a
+   failed print is an expense only once it is assigned, with rejected pieces
+   and no good ones. Assigning a print makes all of it count.
+3. **Plate split**: a print is assigned to one or more products
    with good and rejected pieces. Each product's share follows its grams:
    pieces (good + rejected) × the product's reference grams per piece, or a
    grams value edited by hand. Shares always add up exactly to the print cost.
@@ -37,12 +38,27 @@ are under `/api/v1/business` and need an admin (or authentication off).
 All amounts are `Decimal`, stored as integers of 1/10,000 EUR (`Money`
 type), and sent as strings in JSON (`"12.50"`). Inputs accept `"12,5"`.
 
+## Two separate accounts
+
+- **Production cost**: what making one piece takes (above). It sets the price
+  and the margin of each piece.
+- **Costs** (`biz_expense`): what the business paid. The balance of a month is
+  revenue − fees − costs paid. Production cost is not subtracted from it: that
+  filament was already counted when the spool was bought.
+
+Spools are not typed in Costes. Every spool of the inventory with a price is a
+cost of `cost_per_kg` × its net weight, on the day it was added (the day can be
+changed). It follows the inventory's price and purchase source, and stays when
+the spool is deleted. A spool the business did not buy can be left out. Schema
+step 3 leaves out the spools that had no price when it ran.
+
 ## One place per price
 
 | Price | Set in | In the module |
 | --- | --- | --- |
 | €/kg of a spool | Filamento → spool → Color y coste (per kg, or the price of the whole roll) | Read only |
 | Default €/kg, €/kWh | Ajustes → cost tracking | Shown in Tarifas, read only |
+| Price of a whole spool as a cost | Filamento → spool | Appears in Costes by itself |
 | Wear €/h of a printer | Impresoras → edit printer | Part of the prints Bambuddy records |
 | Multiplier, rounding | Tarifas | |
 
@@ -77,7 +93,7 @@ record, and prints, sales and quotes saved with them keep their amounts.
 | `biz_allocation` | Plate split: product, good, rejected, grams, cost share |
 | `biz_channel` | Sales channels: name, fee percentage, fixed fee per sale |
 | `biz_sale` | Sales with frozen price, cost, fee and profit |
-| `biz_expense` | Purchases for the business: name, amount, day |
+| `biz_expense` | Costs paid by the business: name, type, amount, day, shop; spools linked by `spool_ref` |
 | `biz_stock_movement` | Production, sale and adjustment movements (stock = sum) |
 | `biz_quote` | Saved quotes: inputs and results as JSON, rate set |
 
@@ -88,10 +104,11 @@ Upstream rows are referenced by plain ids (`print_log_entry_id`,
 
 `POST /prints/import` copies every finished (`completed`), `failed` and
 cancelled (`cancelled`, `stopped`) print from upstream's `print_log_entries`
-that is not imported yet, deleted ones included. Opening the module calls
-`POST /prints/sync`, which does the same but leaves out prints deleted from
-the module and those that ended less than 15 minutes ago (their energy may
-still be being recorded). Grams per filament come from, in order: the spool
+that is not imported yet, deleted ones included. While the module is on screen it calls
+`POST /prints/sync` every minute, which does the same but leaves out prints
+deleted from the module and those that ended less than 15 minutes ago (their
+energy may still be being recorded). It returns the latter in `settling`, and
+Impresiones shows them as "Pendiente de cerrar coste" until they are copied. Grams per filament come from, in order: the spool
 usage rows recorded for that run (exact spool and price); the 3MF's per-slot
 grams scaled to the grams really used; the total grams as one line.
 
@@ -109,7 +126,7 @@ grams scaled to the grams really used; the total grams as one line.
 | `GET/POST /quotes`, `DELETE /quotes/{id}` | Saved quotes, with rates and results frozen |
 | `GET/POST /channels`, `PATCH /channels/{id}` | Sales channels and their fees |
 | `GET/POST /sales`, `DELETE /sales/{id}` | Sales; price, cost and fee frozen when recorded |
-| `GET/POST /expenses`, `DELETE /expenses/{id}` | Purchases |
+| `GET/POST /expenses`, `PATCH/DELETE /expenses/{id}`, `POST /expenses/{id}/restore` | Costs paid; `GET` with `excluded=true` lists the spools left out |
 | `GET /dashboard?first=YYYY-MM&last=YYYY-MM` | Monthly figures and top products (default: last 12 months) |
 | `GET /export/{monthly,prints,sales,expenses,products,stock}.csv` | CSV export; `style=excel` (default) or `standard` |
 | `GET /stock`, `GET /stock/movements`, `POST /stock/adjustments`, `DELETE /stock/adjustments/{id}` | Stock per product and its movements |
@@ -124,11 +141,11 @@ English as the fallback for every other language. Tabs:
 
 | Tab | Path | What it does |
 | --- | --- | --- |
-| Panel | `/business/dashboard` | Monthly revenue, costs, net profit, filament, failure rate, top products, CSV export (opens first) |
+| Panel | `/business/dashboard` | Monthly revenue, costs, balance, filament, failure rate, top products, CSV export (opens first) |
 | Productos | `/business/products` | Catalogue with photo, cost per piece, price and margin; edit dialog with cost breakdown, extras and print history |
 | Impresiones | `/business/prints` | Import from Bambuddy, manual entry, filters (all, unassigned, failed and cancelled), plate split by product |
 | Ventas | `/business/sales` | Record a sale (price defaults to the product's price), with cost, fee and profit |
-| Compras | `/business/expenses` | Record spare parts and other purchases, subtracted from the net profit |
+| Costes | `/business/expenses` | What the business paid for: spools (from the inventory), spare parts, tools... |
 | Stock | `/business/stock` | Pieces on hand per product, value at cost, movements and manual adjustments |
 | Calculadora | `/business/quote` | Quote from slicer grams, time, pieces per plate and quantity; save, reload and delete quotes |
 | Tarifas | `/business/rates` | The module's rates, and Bambuddy's prices to read; saving adds a version, with the earlier versions listed. Sales channels and their fees |
@@ -157,13 +174,16 @@ strings; the browser never does money arithmetic.
 Months follow the business time zone: `FORK_TIMEZONE`, else `TZ`, else
 Europe/Madrid (stored times are UTC). Per month:
 
+- prints, filament and every figure below but the last: only prints assigned
+  to a product;
 - production cost: total cost of completed prints;
 - failure expense: total cost of failed and cancelled prints;
 - revenue, fees and cost of sales: from the sales of the month, with the cost
   frozen on each sale (a sale with unknown cost adds none);
-- gross profit = revenue − fees − cost of sales; net profit = gross profit −
-  failure expense;
-- failure rate = failed and cancelled prints / all prints.
+- gross profit = revenue − fees − cost of sales; net profit (the balance) =
+  revenue − fees − costs paid;
+- failure rate = failed and cancelled prints / all prints;
+- personal use: grams and cost of the prints not assigned to a product.
 
 Top products rank by revenue, then pieces sold and produced; their profit
 counts only sales whose cost was known.

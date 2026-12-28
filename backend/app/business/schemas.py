@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
 
@@ -156,8 +156,21 @@ class ImportResult(BaseModel):
     prints: list[PrintOut]
 
 
+class SettlingPrintOut(BaseModel):
+    """A print that just ended: copied, with its cost, at ``ready_at``."""
+
+    print_log_entry_id: int
+    name: str
+    status: str
+    started_at: datetime
+    duration_seconds: int
+    total_grams: Amount
+    ready_at: datetime
+
+
 class SyncResult(BaseModel):
     imported: int
+    settling: list[SettlingPrintOut]
 
 
 class ExtraIn(BaseModel):
@@ -328,10 +341,30 @@ class SaleOut(BaseModel):
     notes: str | None
 
 
+# Spools are not entered here: they come from the inventory.
+ExpenseCategory = Literal["part", "tool", "supplies", "other"]
+
+
 class ExpenseIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     amount: Amount = Field(gt=0)
     spent_on: date
+    category: ExpenseCategory = "other"
+    shop: str | None = Field(default=None, max_length=200)
+    notes: str | None = None
+
+
+class ExpenseUpdate(IgnoresNullForRequiredColumns):
+    """Only the fields sent change. A spool's expense takes only spent_on and notes."""
+
+    __orm_table__ = "biz_expense"
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    amount: OptionalAmount = Field(default=None, gt=0)
+    spent_on: date | None = None
+    category: ExpenseCategory | None = None
+    shop: str | None = Field(default=None, max_length=200)
     notes: str | None = None
 
 
@@ -342,6 +375,9 @@ class ExpenseOut(BaseModel):
     name: str
     amount: Cents
     spent_on: date
+    category: str
+    shop: str | None
+    spool_ref: int | None  # set: price, name and shop are changed in the inventory
     notes: str | None
 
 
@@ -400,6 +436,8 @@ class MonthOut(BaseModel):
     failure_rate: OptionalPct
     filament_grams: Amount
     failed_grams: Amount
+    personal_grams: Amount
+    personal_cost: Cents
     production_cost: Cents
     failure_expense: Cents
     purchases: Cents

@@ -217,6 +217,11 @@ async def _upstream_filament_lines(db: AsyncSession, entry) -> list[FilamentLine
     return [FilamentLine(grams=quantize_unit(total), material=entry.filament_type, color=entry.filament_color)]
 
 
+def entry_name(entry) -> str:
+    name, quantity = entry.print_name or "Impresión", entry.quantity or 1
+    return name if quantity == 1 else f"{name} ×{quantity}"
+
+
 async def import_print_log_entry(db: AsyncSession, entry, rate_set: BizRateSet | None = None) -> BizPrint | None:
     """Copy one upstream print log entry. None when it is not a finished print."""
     status = STATUS_MAP.get(entry.status or "")
@@ -226,11 +231,9 @@ async def import_print_log_entry(db: AsyncSession, entry, rate_set: BizRateSet |
     # What Bambuddy charged: energy at the price of the hours it was used, wear
     # at the printer's own rate. Both agree with its archive and statistics.
     has_energy_cost = measured is not None and entry.energy_cost is not None
-    quantity = entry.quantity or 1
-    name = entry.print_name or "Impresión"
     return await create_print(
         db,
-        name=name if quantity == 1 else f"{name} ×{quantity}",
+        name=entry_name(entry),
         status=status,
         started_at=entry.started_at,
         duration_seconds=int(entry.duration_seconds or 0),
@@ -247,6 +250,38 @@ async def import_print_log_entry(db: AsyncSession, entry, rate_set: BizRateSet |
     )
 
 
+def _settled(entry, now: datetime) -> bool:
+    """Whether Bambuddy is done with the print's record. ``now`` is naive UTC."""
+    end = entry.completed_at or entry.started_at
+    return end is None or end <= now - SETTLE_TIME
+
+
+async def settling_prints(db: AsyncSession) -> list:
+    """Upstream entries that ended too recently for the automatic copy, newest first."""
+    now = datetime.now(UTC).replace(tzinfo=None)
+    entries = [e for e in await _new_entries(db, automatic=True) if not _settled(e, now)]
+    return sorted(entries, key=lambda e: (e.started_at, e.id), reverse=True)
+
+
+async def _new_entries(db: AsyncSession, since: datetime | None = None, *, automatic: bool = False) -> list:
+    """Finished upstream prints without a copy here, oldest first."""
+    from backend.app.models.print_log import PrintLogEntry
+
+    copied = select(BizPrint.print_log_entry_id).where(BizPrint.print_log_entry_id.is_not(None))
+    query = (
+        select(PrintLogEntry)
+        .where(PrintLogEntry.status.in_(tuple(STATUS_MAP)))
+        .where(PrintLogEntry.started_at.is_not(None))
+        .where(PrintLogEntry.id.not_in(copied))
+        .order_by(PrintLogEntry.started_at, PrintLogEntry.id)
+    )
+    if automatic:
+        query = query.where(PrintLogEntry.id.not_in(select(BizSkippedPrint.print_log_entry_id)))
+    if since is not None:
+        query = query.where(PrintLogEntry.started_at >= since)
+    return list((await db.execute(query)).scalars().all())
+
+
 async def import_new_prints(
     db: AsyncSession, since: datetime | None = None, *, automatic: bool = False
 ) -> list[BizPrint]:
@@ -255,23 +290,10 @@ async def import_new_prints(
     ``automatic`` leaves out prints deleted from the module and those that
     ended less than SETTLE_TIME ago. Asked for by hand, both are copied.
     """
-    from backend.app.models.print_log import PrintLogEntry
-
-    done = set((await db.execute(select(BizPrint.print_log_entry_id))).scalars().all())
+    entries = await _new_entries(db, since, automatic=automatic)
     if automatic:
-        done |= set((await db.execute(select(BizSkippedPrint.print_log_entry_id))).scalars().all())
-    query = (
-        select(PrintLogEntry)
-        .where(PrintLogEntry.status.in_(tuple(STATUS_MAP)))
-        .where(PrintLogEntry.started_at.is_not(None))
-        .order_by(PrintLogEntry.started_at, PrintLogEntry.id)
-    )
-    if since is not None:
-        query = query.where(PrintLogEntry.started_at >= since)
-    entries = [e for e in (await db.execute(query)).scalars().all() if e.id not in done]
-    if automatic:
-        settled = datetime.now(UTC).replace(tzinfo=None) - SETTLE_TIME
-        entries = [e for e in entries if (e.completed_at or e.started_at or settled) <= settled]
+        now = datetime.now(UTC).replace(tzinfo=None)
+        entries = [e for e in entries if _settled(e, now)]
     if not entries:
         return []
     rate_set = await current_rate_set(db)
@@ -305,8 +327,8 @@ class AllocationRequest:
 
 async def set_allocations(db: AsyncSession, record: BizPrint, requests: list[AllocationRequest]) -> BizPrint:
     """Replace the print's split between products and recompute the shares."""
-    if requests and record.is_expense:
-        raise PrintError("Failed and cancelled prints are a general expense and cannot be assigned to products.")
+    if record.is_expense and any(r.good for r in requests):
+        raise PrintError("A failed or cancelled print has no good pieces.")
     seen = set()
     products = {}
     for req in requests:

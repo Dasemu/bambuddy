@@ -23,6 +23,8 @@ export function AllocationDialog({ print, onClose, onSaved }: { print: Print; on
   const { t } = useTranslation(BUSINESS_NS);
   const { showToast } = useToast();
   const products = useQuery({ queryKey: ['business', 'products', false], queryFn: () => businessApi.getProducts(false) });
+  // Nothing good comes out of a failed print.
+  const emptyLine: Line = { productId: '', good: print.is_expense ? '0' : '1', rejected: print.is_expense ? '1' : '0', grams: '' };
   const [current, setCurrent] = useState<Print>(print);
   const [lines, setLines] = useState<Line[]>(() =>
     print.allocations.length
@@ -32,7 +34,7 @@ export function AllocationDialog({ print, onClose, onSaved }: { print: Print; on
           rejected: String(a.rejected),
           grams: decimalToInput(a.grams_override),
         }))
-      : [{ productId: '', good: '1', rejected: '0', grams: '' }],
+      : [emptyLine],
   );
 
   const save = useMutation({
@@ -106,16 +108,18 @@ export function AllocationDialog({ print, onClose, onSaved }: { print: Print; on
                 variant="ghost"
                 size="sm"
                 aria-label={t('common.delete')}
-                disabled={lines.length === 1}
+                disabled={lines.length === 1 && !current.allocations.length}
                 onClick={() => setLines(lines.filter((_, j) => j !== i))}
               >
                 <Trash2 className="w-4 h-4" />
               </Button>
             </div>
             <div className="grid grid-cols-3 gap-2">
-              <Field label={t('allocation.good')}>
-                <IntInput value={line.good} onChange={(v) => setLine(i, { good: v })} />
-              </Field>
+              {!print.is_expense && (
+                <Field label={t('allocation.good')}>
+                  <IntInput value={line.good} onChange={(v) => setLine(i, { good: v })} />
+                </Field>
+              )}
               <Field label={t('allocation.rejected')}>
                 <IntInput value={line.rejected} onChange={(v) => setLine(i, { rejected: v })} />
               </Field>
@@ -132,7 +136,7 @@ export function AllocationDialog({ print, onClose, onSaved }: { print: Print; on
           </div>
         );
       })}
-      <Button variant="ghost" size="sm" onClick={() => setLines([...lines, { productId: '', good: '1', rejected: '0', grams: '' }])}>
+      <Button variant="ghost" size="sm" onClick={() => setLines([...lines, emptyLine])}>
         <Plus className="w-4 h-4" />
         {t('allocation.addProduct')}
       </Button>

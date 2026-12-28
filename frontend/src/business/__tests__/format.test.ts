@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decimalToInput, formatDuration, formatEur, formatMonth, formatPct, monthsBack, parseDecimalInput } from '../format';
+import { decimalToInput, formatDateTime, formatDuration, formatEur, formatMonth, formatPct, formatTime, monthsBack, parseDecimalInput } from '../format';
 
 const nbsp = (s: string) => s.replace(/\u00a0|\u202f/g, ' ');
 
@@ -16,6 +16,12 @@ describe('business format', () => {
     expect(formatPct(null)).toBe('—');
     expect(formatDuration(7260)).toBe('2 h 01 min');
     expect(formatDuration(1800)).toBe('30 min');
+  });
+
+  it('reads API times, which have no zone mark, as UTC', () => {
+    const local = (iso: string) => new Intl.DateTimeFormat('es-ES', { timeStyle: 'short' }).format(new Date(iso));
+    expect(formatTime('2026-12-28T22:39:25.451660')).toBe(local('2026-12-28T22:39:25Z'));
+    expect(formatDateTime('2026-12-28T22:39:25')).toBe(formatDateTime('2026-12-28T22:39:25Z'));
   });
 
   it('parses typed decimals, comma or dot', () => {
