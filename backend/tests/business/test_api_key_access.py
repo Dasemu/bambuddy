@@ -130,7 +130,7 @@ async def test_access_ends_when_the_owner_is_no_longer_admin(async_client: Async
 
 async def test_a_later_key_with_the_same_id_inherits_nothing(async_client: AsyncClient, admin, db_session):
     key_id, key = await _key(async_client, admin)
-    db_session.add(BizApiKeyAccess(api_key_id=key_id, key_prefix="bb_older...", can_read=True, can_manage=True))
+    db_session.add(BizApiKeyAccess(api_key_ref=key_id, key_prefix="bb_older...", can_read=True, can_manage=True))
     await db_session.commit()
     assert (await async_client.get(f"{API}/products", headers=key)).status_code == 403
     assert (await async_client.get(f"{API}/api-keys/access", headers=admin)).json() == []

@@ -50,7 +50,7 @@ async def key_access(db: AsyncSession, api_key: APIKey) -> BizApiKeyAccess | Non
     return (
         await db.execute(
             select(BizApiKeyAccess).where(
-                BizApiKeyAccess.api_key_id == api_key.id, BizApiKeyAccess.key_prefix == api_key.key_prefix
+                BizApiKeyAccess.api_key_ref == api_key.id, BizApiKeyAccess.key_prefix == api_key.key_prefix
             )
         )
     ).scalar_one_or_none()

@@ -424,8 +424,10 @@ class DashboardOut(BaseModel):
     top_products: list[TopProductOut]
 
 
-class ApiKeyAccessIn(BaseModel):
+class ApiKeyAccessIn(IgnoresNullForRequiredColumns):
     """can_manage includes can_read."""
+
+    __orm_table__ = "biz_api_key_access"
 
     can_read: bool = False
     can_manage: bool = False

@@ -110,11 +110,11 @@ async def list_api_key_access(_user: AdminUser, db: Db):
     """The API keys with access to the module, and what each may do."""
     rows = await db.execute(
         select(BizApiKeyAccess)
-        .join(APIKey, (APIKey.id == BizApiKeyAccess.api_key_id) & (APIKey.key_prefix == BizApiKeyAccess.key_prefix))
-        .order_by(BizApiKeyAccess.api_key_id)
+        .join(APIKey, (APIKey.id == BizApiKeyAccess.api_key_ref) & (APIKey.key_prefix == BizApiKeyAccess.key_prefix))
+        .order_by(BizApiKeyAccess.api_key_ref)
     )
     return [
-        schemas.ApiKeyAccessOut(api_key_id=a.api_key_id, can_read=a.can_read, can_manage=a.can_manage)
+        schemas.ApiKeyAccessOut(api_key_id=a.api_key_ref, can_read=a.can_read, can_manage=a.can_manage)
         for a in rows.scalars().all()
     ]
 
@@ -133,8 +133,8 @@ async def put_api_key_access(key_id: int, body: schemas.ApiKeyAccessIn, _user: A
     access = await key_access(db, api_key)
     if access is None:
         # Also drops the row of a deleted key that had this id.
-        await db.execute(delete(BizApiKeyAccess).where(BizApiKeyAccess.api_key_id == key_id))
-        access = BizApiKeyAccess(api_key_id=key_id, key_prefix=api_key.key_prefix)
+        await db.execute(delete(BizApiKeyAccess).where(BizApiKeyAccess.api_key_ref == key_id))
+        access = BizApiKeyAccess(api_key_ref=key_id, key_prefix=api_key.key_prefix)
         db.add(access)
     access.can_read, access.can_manage = can_read, body.can_manage
     await db.flush()

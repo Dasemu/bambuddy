@@ -279,7 +279,7 @@ class BizApiKeyAccess(Base):
     __tablename__ = "biz_api_key_access"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    api_key_id: Mapped[int] = mapped_column(Integer, unique=True, index=True)  # upstream api_keys.id
+    api_key_ref: Mapped[int] = mapped_column(Integer, unique=True, index=True)  # upstream api_keys.id
     key_prefix: Mapped[str] = mapped_column(String(20))  # tells the key from a later one with the same id
     can_read: Mapped[bool] = mapped_column(Boolean, default=False)
     can_manage: Mapped[bool] = mapped_column(Boolean, default=False)
