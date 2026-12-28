@@ -21,8 +21,8 @@ import psutil
 
 from backend.app.local_slicer.engine import Engine
 from backend.app.local_slicer.errors import EngineError
-from backend.app.local_slicer.profiles import cli_printer, load_index, prepare_profile
-from backend.app.local_slicer.quirks import apply_quirks
+from backend.app.local_slicer.profiles import cli_printer, default_bed_type, load_index, prepare_profile
+from backend.app.local_slicer.quirks import apply_quirks, placed_in_editor, project_names_a_bed
 
 logger = logging.getLogger(__name__)
 
@@ -372,18 +372,23 @@ def _prepare(engine: Engine, request: SliceRequest, work: Path) -> tuple[list[st
 
     printer = process = None
     printer_profile: dict | None = None
+    process_profile: dict | None = None
     if request.printer:
         printer_profile = prepare_profile(request.printer, "machine", engine.profiles, index)
         printer = write("printer.json", cli_printer(printer_profile))
     if request.process:
-        process = write(
-            "preset.json", prepare_profile(request.process, "process", engine.profiles, index, printer_profile)
-        )
+        process_profile = prepare_profile(request.process, "process", engine.profiles, index, printer_profile)
+        process = write("preset.json", process_profile)
     profiles = [prepare_profile(raw, "filament", engine.profiles, index, printer_profile) for raw in request.filaments]
     paths = [write(f"filament_{i}.json", profile) for i, profile in enumerate(profiles, 1)]
     colours = (
         apply_quirks(request.model, profiles, process_loaded=bool(printer and process)) if engine.is_bambu else None
     )
+    if not request.options.get("arrange") and placed_in_editor(request.model):
+        request.options["arrange"] = "0"
+    named = request.options.get("bedType") or (process_profile or {}).get("curr_bed_type")
+    if printer_profile and not named and not project_names_a_bed(request.model):
+        request.options["bedType"] = default_bed_type(printer_profile, index) or ""
     args = build_args(request, printer=printer, process=process, filaments=paths, colours=colours, output=output)
     return [str(engine.program), *args], output
 

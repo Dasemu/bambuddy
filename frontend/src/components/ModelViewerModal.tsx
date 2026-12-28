@@ -25,6 +25,7 @@ interface ModelViewerModalProps {
   // externally — so the preview modal's slice action matches the file row's
   // Cog (in-app Bambuddy SliceModal) when the slicer API is enabled.
   onSliceWithBambuddy?: () => void;
+  extraActions?: ReactNode; // fork: 3D editor
   // Forwarded to ModelViewer: one 256px PNG of the first render, used by the
   // file manager to persist a STEP thumbnail (#2976).
   onSnapshot?: (blob: Blob) => void;
@@ -141,7 +142,7 @@ function SlicerSplitButton({ icon, label, dropdownLabel, onPrimary, items }: Sli
   );
 }
 
-export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, onClose, onSliceWithBambuddy, onSnapshot }: ModelViewerModalProps) {
+export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, onClose, onSliceWithBambuddy, onSnapshot, extraActions }: ModelViewerModalProps) {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const { data: settings } = useUiSettings();
@@ -464,6 +465,7 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, on
       }
       actions={
         <>
+          {extraActions /* fork: 3D editor */}
           {useBambuddySlicer ? (
             <SlicerSplitButton
               icon={<Cog className="w-4 h-4" />}

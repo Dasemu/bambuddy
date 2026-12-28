@@ -77,7 +77,12 @@ def slicer(tmp_path, monkeypatch):
     _write(bbl / "machine" / "common.json", {"name": "common", "instantiation": "false", "machine_start_gcode": "stub"})
     _write(
         bbl / "machine" / "P1S 0.4.json",
-        {"name": "P1S 0.4", "inherits": "common", "instantiation": "true", "from": "system", "bed": "256"},
+        {"name": "P1S 0.4", "inherits": "common", "instantiation": "true", "from": "system", "bed": "256"}
+        | {"printer_model": "P1S"},
+    )
+    _write(
+        bbl / "machine" / "P1S.json",
+        {"name": "P1S", "type": "machine_model", "default_bed_type": "Textured PEI Plate"},
     )
     _write(
         bbl / "machine" / "P1S 0.4 template machine_start_gcode.json",
@@ -139,6 +144,38 @@ async def test_slices_through_upstreams_client(slicer):
     assert printer["from"] == "system"
     assert printer["machine_start_gcode"] == "real start"
     assert "inherits" not in printer
+
+
+async def test_a_plate_from_the_editor_is_not_rearranged(slicer):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("3D/3dmodel.model", '<model><metadata name="Application">Bambuddy Editor</metadata></model>')
+    plate = {"model_bytes": data.getvalue(), "model_filename": "plate.3mf"}
+    async with SlicerApiService(local_engine_url(BAMBU)) as service:
+        await service.slice_with_profiles(**_call(**plate))
+        args = json.loads((slicer / "args.json").read_text())
+        assert args[args.index("--arrange") + 1] == "0"
+        # Asking for it in the Slice dialog still arranges.
+        await service.slice_with_profiles(**_call(**plate, arrange=True))
+        args = json.loads((slicer / "args.json").read_text())
+        assert args[args.index("--arrange") + 1] == "1"
+
+
+async def test_the_plate_is_the_printers_own_unless_named(slicer):
+    async def bed(**overrides):
+        async with SlicerApiService(local_engine_url(BAMBU)) as service:
+            await service.slice_with_profiles(**_call(**overrides))
+        args = json.loads((slicer / "args.json").read_text())
+        return args[args.index("--curr-bed-type") + 1] if "--curr-bed-type" in args else None
+
+    assert await bed() == "Textured PEI Plate"
+    # The Slice dialog's plate comes in the process preset.
+    process = {"inherits": "0.20 Standard", "name": "Mine", "curr_bed_type": "Cool Plate"}
+    assert await bed(process_profile_json=json.dumps(process)) is None
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("Metadata/project_settings.config", '{"curr_bed_type": "High Temp Plate"}')
+    assert await bed(model_bytes=data.getvalue(), model_filename="project.3mf") is None
 
 
 async def test_slicer_error_reaches_the_user(slicer, monkeypatch):

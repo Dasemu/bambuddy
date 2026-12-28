@@ -75,6 +75,7 @@ import { LibraryTagFilterRail } from '../components/LibraryTagFilterRail';
 import { PrintModal } from '../components/PrintModal';
 import type { SeparateJobsProgress } from '../components/PrintModal/separateJobs';
 import { ModelViewerModal } from '../components/ModelViewerModal';
+import { EditButton, editMenuItem } from '../editor/entry'; // fork: 3D editor
 import { SliceModal } from '../components/SliceModal';
 import { CombineFilesModal } from '../components/CombineFilesModal';
 import { RunWithPipelineModal } from '../components/RunWithPipelineModal';
@@ -1264,6 +1265,7 @@ function FileCard({ file, isSelected, isHighlighted, onSelect, onDelete, onDownl
   const [menuAnchor, setMenuAnchor] = useState<{ x: number; y: number } | null>(null);
 
   const canPreview3d = hasPermission('library:read');
+  const navigate = useNavigate(); // fork: 3D editor
   const canRename = canModify('library', 'update', file.created_by_id);
   const canDelete = canModify('library', 'delete', file.created_by_id);
 
@@ -1301,6 +1303,7 @@ function FileCard({ file, isSelected, isHighlighted, onSelect, onDelete, onDownl
     const preview = previewMenuItem(file, onPreview, canPreview3d, t);
     if (preview) menuItems.push(preview);
   }
+  menuItems.push(...editMenuItem(file, navigate, canPreview3d)); // fork: 3D editor
   menuItems.push({
     label: t('common.download'),
     icon: <Download className="w-4 h-4" />,
@@ -4652,6 +4655,7 @@ export function FileManagerPage() {
           title={viewerFile.print_name || viewerFile.filename}
           fileType={viewerFile.file_type}
           onClose={() => setViewerFile(null)}
+          extraActions={<EditButton file={viewerFile} />} // fork: 3D editor
           // STEP has no server-side renderer; persist the first client render
           // as the grid thumbnail (#2976).
           onSnapshot={isStepType(viewerFile.file_type) ? previewSnapshotHandler(viewerFile) : undefined}

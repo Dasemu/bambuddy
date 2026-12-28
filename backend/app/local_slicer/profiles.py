@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from backend.app.local_slicer.errors import EngineError
+from backend.app.schemas.slicer import BED_TYPES, canonical_bed_type
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,16 @@ def _strip_sentinels(profile: dict) -> None:
 def _normalize_from(profile: dict) -> None:
     if not profile.get("inherits") and profile.get("from") in ("User", "System"):
         profile["from"] = "system"
+
+
+def default_bed_type(printer: dict, index: ProfileIndex) -> str | None:
+    """The plate the slicer's own window picks for this printer. Its command
+    line always starts from the Cool Plate, too cold for the others."""
+    model = printer.get("printer_model")
+    found = index.lookup("machine", model) if isinstance(model, str) else None
+    bed = (_read_json(found[0]) or {}).get("default_bed_type") if found else None
+    bed = canonical_bed_type(bed) if isinstance(bed, str) else None
+    return bed if bed in BED_TYPES else None
 
 
 def _companions(root: Path, category: str) -> dict[str, list[Path]]:
@@ -278,6 +289,10 @@ def _list_presets(presets: dict[str, dict], kind: str, parent_of: _Parent, scope
     out = []
     for preset in presets.values():
         if preset.get("instantiation") and preset["instantiation"] != "true":
+            continue
+        # A printer model ("Bambu Lab P1S", no nozzle) is no preset: nothing can
+        # be sliced with it.
+        if preset.get("type") == "machine_model":
             continue
         entry: dict = {"name": preset["name"], "base_id": preset.get("inherits")}
         if kind != "printer":

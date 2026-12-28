@@ -1,14 +1,19 @@
-"""Two Bambu Studio command-line behaviours that change a slice (#3825).
+"""Bambu Studio command-line behaviours that change a slice.
+
+The first two are Bambuddy's #3825:
 
 1. When every filament slot uses the same preset, the prime tower is dropped,
    unless the slot colours are passed.
 2. A project saved by Bambu Studio before 2.0 loses its tree supports, unless
    it is marked as 2.0. A tower on a project still marked as older can run off
    the bed, so colours are only passed once the mark is right.
+3. The objects of a 3MF without slicer settings are rearranged, unless told not to.
+4. The plate is the Cool Plate unless the project or the command names another.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -62,6 +67,29 @@ def _stamp_project(path: Path, *, stamp: bool) -> bool:
     os.replace(tmp, path)
     logger.info("Local slicer: marked an old Bambu Studio project as 2.0 to keep its supports")
     return False
+
+
+def project_names_a_bed(model: Path) -> bool:
+    if model.suffix.lower() != ".3mf":
+        return False
+    try:
+        with zipfile.ZipFile(model) as archive:
+            settings = json.loads(archive.read("Metadata/project_settings.config"))
+        return bool(isinstance(settings, dict) and settings.get("curr_bed_type"))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return False
+
+
+def placed_in_editor(model: Path) -> bool:
+    """Whether this is a plain 3MF from Bambuddy's 3D editor, whose objects are
+    where the user put them. See PLAIN_APPLICATION in write3mf.ts."""
+    if model.suffix.lower() != ".3mf":
+        return False
+    try:
+        with zipfile.ZipFile(model) as archive, archive.open(_MODEL_ENTRY) as stream:
+            return b'<metadata name="Application">Bambuddy Editor</metadata>' in stream.read(_HEAD_BYTES)
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return False
 
 
 def _slot_colours(filaments: list[dict]) -> list[str] | None:
