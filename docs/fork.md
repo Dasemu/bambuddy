@@ -2,7 +2,8 @@
 
 This repository is a fork of [maziggy/bambuddy](https://github.com/maziggy/bambuddy)
 that adds a business module (costs, products, prices, stock and sales for
-3D-printed figurines). It is licensed under AGPL-3.0, like upstream.
+3D-printed figurines), a 3D editor and slicing with the Bambu Studio installed
+on the server. It is licensed under AGPL-3.0, like upstream.
 
 ## Rules
 
@@ -23,7 +24,10 @@ that adds a business module (costs, products, prices, stock and sales for
 | `backend/app/business/` | Business module backend: costs, prices, products, prints; updater guard, deploy requests (see [fork-business.md](fork-business.md)) |
 | `backend/app/business/windows/` | Windows updater run by the update button on the fork's Windows installer (see [fork-windows.md](fork-windows.md)) |
 | `backend/tests/business/` | Tests of the module |
+| `backend/app/local_slicer/` | Slicing with the slicer installed on the server (see [fork-editor-slicer.md](fork-editor-slicer.md)) |
+| `backend/tests/local_slicer/` | Its tests |
 | `frontend/src/business/` | Business module frontend: screens, API client, its own `business` i18n namespace (Spanish, English fallback), tests |
+| `frontend/src/editor/` | 3D editor: model reading, cutting and writing, 3D view, its own `editor` i18n namespace, tests (see [fork-editor-slicer.md](fork-editor-slicer.md)) |
 | `deploy/fork/` | Native install, deploy, backup and restore scripts, systemd units |
 | `scripts/fork/` | Upstream sync and check scripts |
 | `.github/workflows/fork-windows-installer.yml` | Builds and publishes the fork's Windows installer on `fork-*` tags |
@@ -36,9 +40,12 @@ not listed here stops the weekly sync for a human to look at.
 
 <!-- touched-files:start -->
 - `backend/app/main.py`
+- `backend/app/services/slicer_api.py`
 - `.env.example`
 - `frontend/src/App.tsx`
 - `frontend/src/components/Layout.tsx`
+- `frontend/src/components/ModelViewerModal.tsx`
+- `frontend/src/pages/FileManagerPage.tsx`
 - `frontend/src/components/spool-form/AdditionalSection.tsx`
 - `frontend/scripts/check-i18n-parity.mjs`
 - `frontend/vitest.config.ts`
@@ -46,13 +53,16 @@ not listed here stops the weekly sync for a human to look at.
 
 | File | Change |
 | --- | --- |
-| `backend/app/main.py` | One import of `backend.app.business`, `await business_startup()` after `init_db()`, `install_business_module(app)` before the SPA catch-all. Each line is marked `fork:` |
+| `backend/app/main.py` | One import of `backend.app.business`, `await business_startup()` after `init_db()`, `install_business_module(app)` before the SPA catch-all; one import and `await local_slicer_startup()` for the slicer. Each line is marked `fork:` |
+| `backend/app/services/slicer_api.py` | One import and one branch that answers the slicer on this server in-process, marked `fork:` |
 | `.env.example` | Fork section appended at the end |
-| `frontend/src/App.tsx` | One lazy page import and one `business/*` route, each marked `fork:` |
-| `frontend/src/components/Layout.tsx` | One import and `...businessNavItems` after the Stats entry, each marked `fork:` |
+| `frontend/src/App.tsx` | Two lazy page imports and the `business/*` and `editor/:fileId?` routes, each marked `fork:` |
+| `frontend/src/components/Layout.tsx` | Two imports, and `...editorNavItems` and `...businessNavItems` after the Stats entry, each marked `fork:` |
+| `frontend/src/components/ModelViewerModal.tsx` | Optional `extraActions` prop shown before the slicer button, marked `fork:` |
 | `frontend/src/components/spool-form/AdditionalSection.tsx` | One import and `<RollPriceField>` after the cost per kg, each marked `fork:` |
-| `frontend/scripts/check-i18n-parity.mjs` | Check 5 (keys used in code exist in `en.ts`) skips `src/business/`, whose keys live in its own namespace and are checked by `src/business/__tests__/i18n.test.ts` |
-| `frontend/vitest.config.ts` | One extra setup file, `src/business/testing/hideFromUpstreamTests.ts`, that leaves the business entry out of the sidebar in upstream's tests (they list the whole sidebar) |
+| `frontend/src/pages/FileManagerPage.tsx` | "Edit in 3D" in a file's menu and in its 3D preview, marked `fork:` |
+| `frontend/scripts/check-i18n-parity.mjs` | Check 5 (keys used in code exist in `en.ts`) skips `src/business/` and `src/editor/`, whose keys live in their own namespaces and are checked by their own `__tests__/i18n.test.ts` |
+| `frontend/vitest.config.ts` | One extra setup file, `src/business/testing/hideFromUpstreamTests.ts`, that leaves the fork's entries out of the sidebar in upstream's tests (they list the whole sidebar) |
 
 The frontend's i18n namespace is registered from `frontend/src/business/`
 itself (`i18n/register.ts`), so `frontend/src/i18n/index.ts` and the upstream

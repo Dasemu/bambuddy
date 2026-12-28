@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import httpx
 
+from backend.app.local_slicer import local_engine_client  # fork: local slicer
+
 if TYPE_CHECKING:
     from backend.app.services.slicer_3mf_remap import FilamentRemap
 
@@ -393,6 +395,9 @@ class SlicerApiService:
         self.progress_poll_interval = _PROGRESS_POLL_INTERVAL
         if client is not None:
             self._client = client
+            self._owns_client = False
+        elif (local_client := local_engine_client(self.base_url)) is not None:  # fork: local slicer
+            self._client = local_client
             self._owns_client = False
         elif _shared_http_client is not None:
             self._client = _shared_http_client
