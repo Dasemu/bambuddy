@@ -34,11 +34,12 @@ from mcp_types import ToolAnnotations
 from starlette.responses import FileResponse, StreamingResponse
 from starlette.routing import Match
 
+from backend.app.business.access import BUSINESS_PERMISSIONS  # fork:
 from backend.app.core.auth import _required_apikey_scopes
 from backend.app.core.config import settings as app_settings
 from backend.app.core.permissions import Permission
 
-_PERMISSION_VALUES = frozenset(p.value for p in Permission)
+_PERMISSION_VALUES = frozenset(p.value for p in Permission) | BUSINESS_PERMISSIONS  # fork:
 
 # First path segment after the API prefix that never becomes a tool. These are
 # sign-in, identity and key management, machine-to-machine protocols (webhook,
@@ -278,7 +279,7 @@ def route_permissions(route: APIRoute) -> tuple[frozenset[str], bool]:
 
 def _api_key_usable(permissions: Iterable[str]) -> frozenset[str]:
     """The subset of ``permissions`` an API key can be granted at all."""
-    return frozenset(p for p in permissions if _required_apikey_scopes(p))
+    return frozenset(p for p in permissions if p in BUSINESS_PERMISSIONS or _required_apikey_scopes(p))  # fork:
 
 
 def annotate(

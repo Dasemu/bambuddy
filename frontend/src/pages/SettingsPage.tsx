@@ -3,6 +3,9 @@ import { Loader2, Plus, Plug, AlertTriangle, RotateCcw, Bell, Download, RefreshC
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
+import { ApiKeyAccessBadge, ApiKeyAccessFields } from '../business/components/ApiKeyAccessFields'; // fork:
+import { NO_ACCESS, useGrantBusinessAccess } from '../business/components/apiKeyAccess'; // fork:
+import { EditApiKeyButton } from '../business/components/EditApiKeyButton'; // fork:
 import { useAuth } from '../contexts/AuthContext';
 import { formatDateOnly } from '../utils/date';
 import { getCurrencySymbol, SUPPORTED_CURRENCIES } from '../utils/currency';
@@ -470,6 +473,7 @@ export function SettingsPage() {
     can_update_energy_cost: false,
     can_send_notifications: false,
   });
+  const [newKeyBusiness, setNewKeyBusiness] = useState(NO_ACCESS); // fork:
   const [createdAPIKey, setCreatedAPIKey] = useState<string | null>(null);
   const [showApiKeyQR, setShowApiKeyQR] = useState(false);
   const [showDeleteAPIKeyConfirm, setShowDeleteAPIKeyConfirm] = useState<number | null>(null);
@@ -643,6 +647,7 @@ export function SettingsPage() {
     queryFn: api.getAPIKeys,
   });
 
+  const grantBusinessAccess = useGrantBusinessAccess(); // fork:
   const createAPIKeyMutation = useMutation({
     mutationFn: (data: { name: string; can_queue: boolean; can_control_printer: boolean; can_read_status: boolean; can_manage_library: boolean; can_manage_inventory: boolean; can_manage_maintenance: boolean; can_manage_archives: boolean; can_manage_projects: boolean; can_access_cloud: boolean }) =>
       api.createAPIKey(data),
@@ -650,6 +655,9 @@ export function SettingsPage() {
       setCreatedAPIKey(data.key || null);
       setShowCreateAPIKey(false);
       setNewAPIKeyName('');
+      // fork:
+      grantBusinessAccess(data.id, newKeyBusiness);
+      setNewKeyBusiness(NO_ACCESS);
       queryClient.invalidateQueries({ queryKey: ['api-keys'] });
       showToast(t('settings.toast.apiKeyCreated'));
     },
@@ -5309,6 +5317,8 @@ export function SettingsPage() {
                           <p className="text-xs text-bambu-gray">{t('settings.sendNotificationsDescription')}</p>
                         </div>
                       </label>
+                      {/* fork: */}
+                      <ApiKeyAccessFields value={newKeyBusiness} onChange={setNewKeyBusiness} />
                     </div>
                   </div>
                   <div className="flex items-center gap-2 pt-2">
@@ -5390,6 +5400,7 @@ export function SettingsPage() {
                             {key.can_send_notifications && (
                               <span className="px-1.5 py-0.5 bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-400 rounded">{t('settings.sendNotificationsBadge')}</span>
                             )}
+                            <ApiKeyAccessBadge keyId={key.id} />{/* fork: */}
                             {key.user_id === null && (
                               <span
                                 className="px-1.5 py-0.5 bg-yellow-100 dark:bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 rounded"
@@ -5399,6 +5410,7 @@ export function SettingsPage() {
                               </span>
                             )}
                           </div>
+                          <EditApiKeyButton apiKey={key} />{/* fork: */}
                           <Button
                             variant="secondary"
                             size="sm"

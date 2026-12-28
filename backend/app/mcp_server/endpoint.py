@@ -36,6 +36,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
+from backend.app.business.access import key_permissions  # fork:
 from backend.app.core import database
 from backend.app.core.auth import (
     apikey_effective_permissions,
@@ -69,7 +70,10 @@ INSTRUCTIONS = (
     "The other tools are Bambuddy's REST API routes, one tool per route; the API key in use decides "
     "which ones are listed and the routes check it again on every call. Tools marked destructive "
     "act on a physical printer (start, stop, pause, heat, move, G-code) or change or delete data: "
-    "confirm with the user before calling them."
+    "confirm with the user before calling them. "
+    # fork:
+    "Tools with 'business' in their name are the shop's own books: product costs and prices, sales, "
+    "purchases, stock, quotes and monthly results. Start with get_business_dashboard. Amounts are EUR, as decimal strings."
 )
 
 
@@ -163,7 +167,8 @@ class MCPEndpoint:
             if api_key is None:  # pragma: no cover - the helper raises 401 itself
                 raise HTTPException(status_code=401, detail="Invalid API key")
             owner = await resolve_apikey_owner(db, api_key)
-            return frozenset(apikey_effective_permissions(api_key, owner))
+            business = await key_permissions(db, api_key, owner)  # fork:
+            return frozenset(apikey_effective_permissions(api_key, owner)) | business
 
     # -- MCP handlers ------------------------------------------------------
 
