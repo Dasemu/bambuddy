@@ -325,6 +325,13 @@ export interface Dashboard {
 export type ExportDataset = 'monthly' | 'prints' | 'sales' | 'products' | 'stock';
 export const EXPORT_DATASETS: ExportDataset[] = ['monthly', 'prints', 'sales', 'products', 'stock'];
 
+/** What an API key may do in the module, over REST and MCP. */
+export interface ApiKeyAccess {
+  can_read: boolean;
+  /** Includes can_read. */
+  can_manage: boolean;
+}
+
 export interface DeployStatus {
   configured: boolean;
   /** Where the server runs: Linux (systemd units) or the fork's Windows installer. */
@@ -437,6 +444,9 @@ export const businessApi = {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
+  getApiKeyAccess: () => call<(ApiKeyAccess & { api_key_id: number })[]>('/api-keys/access'),
+  setApiKeyAccess: (keyId: number, access: ApiKeyAccess) =>
+    call<void>(`/api-keys/${keyId}/access`, json('PUT', access)),
   getDeployStatus: () => call<DeployStatus>('/system/deploy'),
   requestDeploy: (ref: string) => call<{ accepted: boolean }>('/system/deploy', json('POST', { ref })),
   getStock: () => call<StockLine[]>('/stock'),

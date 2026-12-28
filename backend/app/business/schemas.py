@@ -422,3 +422,16 @@ class DashboardOut(BaseModel):
     months: list[MonthOut]
     totals: MonthOut
     top_products: list[TopProductOut]
+
+
+class ApiKeyAccessIn(BaseModel):
+    """can_manage includes can_read."""
+
+    can_read: bool = False
+    can_manage: bool = False
+
+
+class ApiKeyAccessOut(BaseModel):
+    api_key_id: int
+    can_read: bool
+    can_manage: bool

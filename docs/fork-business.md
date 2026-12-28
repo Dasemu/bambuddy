@@ -2,7 +2,8 @@
 
 Costs, prices and production history for 3D-printed figurines, on top of the
 prints Bambuddy already records. Backend: `backend/app/business/`. All routes
-are under `/api/v1/business` and need an admin (or authentication off).
+are under `/api/v1/business` and need an admin (or authentication off), or an
+API key with access (see [API keys and MCP](#api-keys-and-mcp)).
 
 ## How a cost is built
 
@@ -68,6 +69,7 @@ are read. `PUT /rates` refuses both.
 | `biz_sale` | Sales with frozen price, cost, fee and profit |
 | `biz_stock_movement` | Production, sale and adjustment movements (stock = sum) |
 | `biz_quote` | Saved quotes: inputs and results as JSON, rate set |
+| `biz_api_key_access` | Access of an upstream API key to the module: read, manage |
 
 Upstream rows are referenced by plain ids (`print_log_entry_id`,
 `upstream_archive_ref`, `spool_id`, `spool_ref`), never by foreign keys.
@@ -100,9 +102,28 @@ grams scaled to the grams really used; the total grams as one line.
 | `GET /dashboard?first=YYYY-MM&last=YYYY-MM` | Monthly figures and top products (default: last 12 months) |
 | `GET /export/{monthly,prints,sales,products,stock}.csv` | CSV export; `style=excel` (default) or `standard` |
 | `GET /stock`, `GET /stock/movements`, `POST /stock/adjustments`, `DELETE /stock/adjustments/{id}` | Stock per product and its movements |
+| `GET /api-keys/access`, `PUT /api-keys/{id}/access` | What each API key may do here (admin only) |
 | `GET/POST /system/deploy` | Fork deploy (see fork-install.md) |
 
 Deleting a product with production history deactivates it instead.
+
+## API keys and MCP
+
+An API key has no access to the module until an administrator gives it, in
+Settings > API Keys, when creating the key or later with the pencil:
+
+- **View the business** (`can_read`): every `GET`, and computing a quote.
+- **Manage the business** (`can_manage`, includes viewing): everything else.
+
+Deploys and the access itself are never open to a key. A key whose owner is no
+longer an administrator loses its access. Checked in `access.py`; changes apply
+to the next request.
+
+Bambuddy's MCP endpoint (`/mcp`) lists the module's routes as tools for the
+keys that may use them, named `list_business_sales`, `get_business_dashboard`
+and so on. A new route becomes a tool by itself: give it `Reader` or `Manager`
+in `api.py` and a docstring. Photo uploads and CSV exports are left out, as the
+endpoint does with every file.
 
 ## Screens
 

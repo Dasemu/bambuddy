@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from starlette.responses import Response
 
+from backend.app.business.access import BUSINESS_PERMISSIONS  # fork:
 from backend.app.core.auth import _required_apikey_scopes
 from backend.app.core.permissions import Permission
 from backend.app.main import app
@@ -126,7 +127,9 @@ def test_names_are_unique_and_valid():
 def test_only_routes_an_api_key_can_use_become_tools():
     for tool in TOOLS:
         assert tool.permissions, tool.name
-        assert all(_required_apikey_scopes(p) for p in tool.permissions), tool.name
+        assert all(p in BUSINESS_PERMISSIONS or _required_apikey_scopes(p) for p in tool.permissions), (
+            tool.name
+        )  # fork:
 
 
 def test_identity_and_admin_routes_are_left_out():

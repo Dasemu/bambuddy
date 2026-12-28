@@ -41,11 +41,16 @@ not listed here stops the weekly sync for a human to look at.
 <!-- touched-files:start -->
 - `backend/app/main.py`
 - `backend/app/services/slicer_api.py`
+- `backend/app/mcp_server/endpoint.py`
+- `backend/app/mcp_server/tools.py`
+- `backend/tests/unit/test_mcp_tools.py`
 - `.env.example`
 - `frontend/src/App.tsx`
 - `frontend/src/components/Layout.tsx`
 - `frontend/src/components/ModelViewerModal.tsx`
+- `frontend/src/api/client.ts`
 - `frontend/src/pages/FileManagerPage.tsx`
+- `frontend/src/pages/SettingsPage.tsx`
 - `frontend/src/components/spool-form/AdditionalSection.tsx`
 - `frontend/scripts/check-i18n-parity.mjs`
 - `frontend/vitest.config.ts`
@@ -55,11 +60,16 @@ not listed here stops the weekly sync for a human to look at.
 | --- | --- |
 | `backend/app/main.py` | One import of `backend.app.business`, `await business_startup()` after `init_db()`, `install_business_module(app)` before the SPA catch-all; one import and `await local_slicer_startup()` for the slicer. Each line is marked `fork:` |
 | `backend/app/services/slicer_api.py` | One import and one branch that answers the slicer on this server in-process, marked `fork:` |
+| `backend/app/mcp_server/endpoint.py` | A key's business permissions are added to its own, and two sentences of the instructions, marked `fork:` |
+| `backend/app/mcp_server/tools.py` | The business permissions count as permissions an API key can hold, marked `fork:` |
+| `backend/tests/unit/test_mcp_tools.py` | The same in the test that checks every tool's permissions, marked `fork:` |
 | `.env.example` | Fork section appended at the end |
 | `frontend/src/App.tsx` | Two lazy page imports and the `business/*` and `editor/:fileId?` routes, each marked `fork:` |
 | `frontend/src/components/Layout.tsx` | Two imports, and `...editorNavItems` and `...businessNavItems` after the Stats entry, each marked `fork:` |
 | `frontend/src/components/ModelViewerModal.tsx` | Optional `extraActions` prop shown before the slicer button, marked `fork:` |
 | `frontend/src/components/spool-form/AdditionalSection.tsx` | One import and `<RollPriceField>` after the cost per kg, each marked `fork:` |
+| `frontend/src/api/client.ts` | `updateAPIKey` and its type, marked `fork:` |
+| `frontend/src/pages/SettingsPage.tsx` | API Keys tab: edit button, business permissions in the create form and their badge, marked `fork:` |
 | `frontend/src/pages/FileManagerPage.tsx` | "Edit in 3D" in a file's menu and in its 3D preview, marked `fork:` |
 | `frontend/scripts/check-i18n-parity.mjs` | Check 5 (keys used in code exist in `en.ts`) skips `src/business/` and `src/editor/`, whose keys live in their own namespaces and are checked by their own `__tests__/i18n.test.ts` |
 | `frontend/vitest.config.ts` | One extra setup file, `src/business/testing/hideFromUpstreamTests.ts`, that leaves the fork's entries out of the sidebar in upstream's tests (they list the whole sidebar) |
