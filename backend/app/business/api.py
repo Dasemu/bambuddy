@@ -239,7 +239,7 @@ async def sync_prints(_user: AdminUser, db: Db):
             status=print_service.STATUS_MAP[e.status],
             started_at=e.started_at,
             duration_seconds=int(e.duration_seconds or 0),
-            total_grams=e.filament_used_grams or 0,
+            total_grams=to_decimal(e.filament_used_grams or 0),
             ready_at=(e.completed_at or e.started_at) + print_service.SETTLE_TIME,
         )
         for e in await print_service.settling_prints(db)

@@ -83,7 +83,7 @@ async def _expense_details(conn: AsyncConnection) -> None:
     """
     from backend.app.models.spool import Spool
 
-    table = models.BizExpense.__table__
+    table = Base.metadata.tables["biz_expense"]
     have = await conn.run_sync(lambda c: {col["name"] for col in inspect(c).get_columns(table.name)})
     for name in ("category", "shop", "spool_ref", "hidden"):
         if name not in have:
