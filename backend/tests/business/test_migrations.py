@@ -1,9 +1,14 @@
 """Fork schema management: tables created, version recorded, reruns are no-ops."""
 
-import pytest
-from sqlalchemy import inspect, text
+from decimal import Decimal as D
 
-from backend.app.business import migrations
+import pytest
+from sqlalchemy import insert, inspect, select, text
+
+from backend.app.business import migrations, models
+from backend.app.core.db_dialect import upsert_setting
+from backend.app.models.settings import Settings
+from backend.app.models.spool import Spool
 
 
 @pytest.mark.asyncio
@@ -36,10 +41,70 @@ async def test_pending_step_runs_once(test_engine, monkeypatch):
 
     async with test_engine.begin() as conn:
         await migrations.run_migrations(conn)
-        monkeypatch.setitem(migrations.STEPS, 2, step)
-        assert await migrations.run_migrations(conn) == 2
-        assert await migrations.run_migrations(conn) == 2
+        monkeypatch.setitem(migrations.STEPS, 99, step)
+        assert await migrations.run_migrations(conn) == 99
+        assert await migrations.run_migrations(conn) == 99
     assert calls == [1]
+
+
+async def _upgrade_from_v1(conn, rates: list[tuple[str, str]], settings: dict[str, str]) -> dict[str, str]:
+    """Upgrade a version 1 database with these (filament, energy) rates; the settings after it."""
+    await migrations.run_migrations(conn)
+    await conn.execute(text("UPDATE biz_schema_version SET version = 1"))
+    fixed = {"printer_power_kw": 0, "machine_eur_per_hour": 0, "labour_eur_per_hour": 0, "price_multiplier": 1}
+    for filament, energy in rates:
+        await conn.execute(
+            insert(models.BizRateSet).values(
+                filament_eur_per_kg=D(filament), energy_eur_per_kwh=D(energy), rounding_rule="none", **fixed
+            )
+        )
+    for key, value in settings.items():
+        await upsert_setting(conn, Settings, key, value)
+    assert await migrations.run_migrations(conn) == migrations.CURRENT_VERSION
+    return dict((await conn.execute(select(Settings.key, Settings.value))).tuples().all())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rates", "settings", "expected"),
+    [
+        # Edited in the module: its price moves to the settings.
+        (
+            [("25", "0.15"), ("21.5", "0.2")],
+            {"default_filament_cost": "25.0", "energy_cost_per_kwh": "0.15"},
+            {"default_filament_cost": "21.5", "energy_cost_per_kwh": "0.2"},
+        ),
+        # Never edited in the module: the settings stand, changed or not.
+        ([("25", "0.15")], {"default_filament_cost": "19.0"}, {"default_filament_cost": "19.0"}),
+        # A sensor sets the electricity price.
+        (
+            [("25", "0.15"), ("25", "0.2")],
+            {"energy_price_source": "homeassistant", "energy_cost_per_kwh": "0.09"},
+            {"energy_price_source": "homeassistant", "energy_cost_per_kwh": "0.09"},
+        ),
+    ],
+)
+async def test_step_2_moves_default_prices(test_engine, rates, settings, expected):
+    async with test_engine.begin() as conn:
+        after = await _upgrade_from_v1(conn, rates, settings)
+    assert {k: after.get(k) for k in expected} == expected
+    assert len([k for k in after if k in ("default_filament_cost", "energy_cost_per_kwh")]) == len(
+        [k for k in expected if k != "energy_price_source"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_step_2_moves_roll_prices(test_engine):
+    async with test_engine.begin() as conn:
+        for spool_id, cost in ((1, None), (2, 18.0), (3, 25.0)):
+            await conn.execute(insert(Spool).values(id=spool_id, material="PLA", cost_per_kg=cost))
+        for spool_id, grams in ((1, 750), (2, 1000), (99, 1000)):  # 99: a deleted spool
+            await conn.execute(
+                insert(models.BizSpoolPrice).values(spool_id=spool_id, roll_price=D("15"), roll_grams=grams)
+            )
+        await _upgrade_from_v1(conn, [], {})
+        costs = dict((await conn.execute(select(Spool.id, Spool.cost_per_kg))).tuples().all())
+    assert costs == {1: 20.0, 2: 15.0, 3: 25.0}
 
 
 def test_every_business_table_is_prefixed():

@@ -26,10 +26,9 @@ from backend.app.business.models import (
     BizProductExtra,
     BizQuote,
     BizSale,
-    BizSpoolPrice,
     BizStockMovement,
 )
-from backend.app.business.money import quantize_cents, quantize_unit, to_decimal
+from backend.app.business.money import quantize_cents, quantize_unit
 from backend.app.business.services import (
     dashboard as dashboard_service,
     prints as print_service,
@@ -109,77 +108,40 @@ async def get_rates_history(_user: AdminUser, db: Db):
 
 @router.put("/rates", response_model=schemas.RatesOut)
 async def put_rates(body: schemas.RatesUpdate, _user: AdminUser, db: Db):
-    """Save new rates. Past prints, quotes and sales keep the rates they used."""
+    """Save new rates. Past prints, quotes and sales keep the rates they used.
+
+    The filament and electricity prices are Bambuddy settings, not set here.
+    """
     try:
         return await update_rates(db, body.model_dump(exclude_none=True))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-# --- Spool prices -----------------------------------------------------------------
+# --- Spools -----------------------------------------------------------------------
 
 
-async def _spool_price_out(db: AsyncSession, spool, price: BizSpoolPrice | None, default: Decimal):
-    if price is not None and price.roll_grams > 0:
-        eur_per_kg, source = quantize_unit(price.roll_price / price.roll_grams * 1000), "roll_price"
-    elif spool.cost_per_kg:
-        eur_per_kg, source = quantize_unit(to_decimal(spool.cost_per_kg)), "upstream"
-    else:
-        eur_per_kg, source = default, "default"
-    return schemas.SpoolPriceOut(
-        spool_id=spool.id,
-        material=spool.material,
-        color_name=spool.color_name,
-        brand=spool.brand,
-        label_weight=spool.label_weight,
-        archived=spool.archived_at is not None,
-        roll_price=price.roll_price if price else None,
-        roll_grams=price.roll_grams if price else None,
-        eur_per_kg=eur_per_kg,
-        source=source,
-    )
-
-
-@router.get("/spool-prices", response_model=list[schemas.SpoolPriceOut])
-async def list_spool_prices(_user: AdminUser, db: Db, include_archived: bool = False):
+@router.get("/spools", response_model=list[schemas.SpoolOut])
+async def list_spools(_user: AdminUser, db: Db):
+    """Inventory spools with the EUR/kg prints use. Prices are set in the inventory."""
     from backend.app.models.spool import Spool
 
-    rates = to_rates(await current_rate_set(db))
-    query = select(Spool).order_by(Spool.id)
-    if not include_archived:
-        query = query.where(Spool.archived_at.is_(None))
-    spools = (await db.execute(query)).scalars().all()
-    prices = {p.spool_id: p for p in (await db.execute(select(BizSpoolPrice))).scalars().all()}
-    return [await _spool_price_out(db, s, prices.get(s.id), rates.filament_eur_per_kg) for s in spools]
-
-
-@router.put("/spool-prices/{spool_id}", response_model=schemas.SpoolPriceOut)
-async def put_spool_price(spool_id: int, body: schemas.SpoolPriceIn, _user: AdminUser, db: Db):
-    """Set what a roll cost in total. EUR/kg is derived from the roll's weight."""
-    from backend.app.models.spool import Spool
-
-    spool = await db.get(Spool, spool_id)
-    if spool is None:
-        raise HTTPException(status_code=404, detail="Spool not found")
-    grams = body.roll_grams or spool.label_weight
-    if not grams or grams <= 0:
-        raise HTTPException(status_code=422, detail="The roll weight must be positive")
-    price = (await db.execute(select(BizSpoolPrice).where(BizSpoolPrice.spool_id == spool_id))).scalar_one_or_none()
-    if price is None:
-        price = BizSpoolPrice(spool_id=spool_id, roll_price=body.roll_price, roll_grams=grams)
-        db.add(price)
-    else:
-        price.roll_price, price.roll_grams = body.roll_price, grams
-    await db.flush()
-    rates = to_rates(await current_rate_set(db))
-    return await _spool_price_out(db, spool, price, rates.filament_eur_per_kg)
-
-
-@router.delete("/spool-prices/{spool_id}", status_code=204)
-async def delete_spool_price(spool_id: int, _user: AdminUser, db: Db):
-    price = (await db.execute(select(BizSpoolPrice).where(BizSpoolPrice.spool_id == spool_id))).scalar_one_or_none()
-    if price is not None:
-        await db.delete(price)
+    default = (await current_rate_set(db)).filament_eur_per_kg
+    spools = (await db.execute(select(Spool).where(Spool.archived_at.is_(None)).order_by(Spool.id))).scalars().all()
+    out = []
+    for spool in spools:
+        price = await print_service.spool_eur_per_kg(db, spool.id)
+        out.append(
+            schemas.SpoolOut(
+                spool_id=spool.id,
+                material=spool.material,
+                color_name=spool.color_name,
+                brand=spool.brand,
+                eur_per_kg=default if price is None else price,
+                is_default_price=price is None,
+            )
+        )
+    return out
 
 
 # --- Prints -----------------------------------------------------------------------
@@ -261,9 +223,15 @@ async def list_prints(
 
 @router.post("/prints/import", response_model=schemas.ImportResult)
 async def import_prints(_user: AdminUser, db: Db, since: datetime | None = None):
-    """Copy finished, failed and cancelled prints recorded by Bambuddy."""
+    """Copy finished, failed and cancelled prints recorded by Bambuddy, deleted ones included."""
     created = await print_service.import_new_prints(db, since=since)
     return schemas.ImportResult(imported=len(created), prints=[_print_out(r) for r in created])
+
+
+@router.post("/prints/sync", response_model=schemas.SyncResult)
+async def sync_prints(_user: AdminUser, db: Db):
+    """Copy new prints, as the module does each time it is opened."""
+    return schemas.SyncResult(imported=len(await print_service.import_new_prints(db, automatic=True)))
 
 
 @router.post("/prints", response_model=schemas.PrintOut, status_code=201)
@@ -308,10 +276,10 @@ async def update_print(print_id: int, body: schemas.PrintUpdate, _user: AdminUse
 @router.delete("/prints/{print_id}", status_code=204)
 async def delete_print(print_id: int, _user: AdminUser, db: Db):
     """Remove the module's copy. Bambuddy's own record is not touched; an
-    imported print can be imported again. Its production leaves the stock."""
+    imported print comes back only if imported by hand. Its production leaves the stock."""
     record = await _get_print(db, print_id)
     await sales_service.delete_print_movements(db, record.id)
-    await db.delete(record)
+    await print_service.delete_print(db, record)
 
 
 @router.put("/prints/{print_id}/allocations", response_model=schemas.PrintOut)

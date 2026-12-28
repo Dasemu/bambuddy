@@ -7,12 +7,12 @@ are under `/api/v1/business` and need an admin (or authentication off).
 ## How a cost is built
 
 1. **Print (plate) cost** = filament + electricity + machine wear.
-   - Filament: grams × EUR/kg per filament. EUR/kg comes from the roll price
-     entered for the spool (total paid ÷ roll grams), else the spool's
-     upstream `cost_per_kg`, else the default rate.
-   - Electricity: the smart plug's measured kWh, else printer power (kW) ×
-     hours, × EUR/kWh.
-   - Machine wear: hours × EUR/h.
+   - Filament: grams × EUR/kg per filament. EUR/kg is the inventory
+     spool's `cost_per_kg`, else the default filament price of the settings.
+   - Electricity: the cost Bambuddy recorded for the print, else the smart
+     plug's measured kWh, else printer power (kW) × hours, × EUR/kWh.
+   - Machine wear: the wear cost Bambuddy recorded (the printer's own hourly
+     rate), else hours × EUR/h.
 2. **Failed and cancelled prints** are a general expense of the month. They
    cannot be assigned to products and do not raise any piece cost.
 3. **Plate split**: a completed print is assigned to one or more products
@@ -30,12 +30,28 @@ are under `/api/v1/business` and need an admin (or authentication off).
 All amounts are `Decimal`, stored as integers of 1/10,000 EUR (`Money`
 type), and sent as strings in JSON (`"12.50"`). Inputs accept `"12,5"`.
 
+## One place per price
+
+| Price | Set in | In the module |
+| --- | --- | --- |
+| €/kg of a spool | Filamento → spool → Color y coste (per kg, or the price of the whole roll) | Read only |
+| Default €/kg, €/kWh | Ajustes → cost tracking | Shown in Tarifas, read only |
+| Wear €/h of a printer | Impresoras → edit printer | Tarifas holds the default for printers without one, manual prints and quotes |
+| Printer power, labour, multiplier, rounding | Tarifas | |
+
+Schema step 2 moved the prices entered in the module before this to Bambuddy:
+roll prices to the spool's `cost_per_kg`, and default prices edited in Tarifas
+to the settings. The module's value replaced Bambuddy's (logged as `Fork: ...`)
+because past costs were computed with it.
+
 ## Rates
 
 Rates are versioned rows of `biz_rate_set`; saving creates a new row. Every
 print stores the `rate_set_id` and the amounts it was computed with, so later
-changes never alter past records. The first read seeds the rates from the
-upstream settings `default_filament_cost` and `energy_cost_per_kwh`.
+changes never alter past records. The filament and electricity prices are
+copies of the upstream settings `default_filament_cost` and
+`energy_cost_per_kwh`: a change there adds a version the next time the rates
+are read. `PUT /rates` refuses both.
 
 ## Tables
 
@@ -43,7 +59,8 @@ upstream settings `default_filament_cost` and `energy_cost_per_kwh`.
 | --- | --- |
 | `biz_schema_version` | Fork schema version (see `migrations.py`) |
 | `biz_rate_set` | Versioned rates |
-| `biz_spool_price` | Total roll price per upstream spool |
+| `biz_spool_price` | Retired: roll prices entered before schema step 2 |
+| `biz_skipped_print` | Bambuddy prints deleted from the module, left out of the automatic copy |
 | `biz_print`, `biz_print_filament` | Prints with frozen costs, grams per filament |
 | `biz_product`, `biz_product_extra` | Catalogue, per-piece extras |
 | `biz_allocation` | Plate split: product, good, rejected, grams, cost share |
@@ -59,7 +76,10 @@ Upstream rows are referenced by plain ids (`print_log_entry_id`,
 
 `POST /prints/import` copies every finished (`completed`), `failed` and
 cancelled (`cancelled`, `stopped`) print from upstream's `print_log_entries`
-that is not imported yet. Grams per filament come from, in order: the spool
+that is not imported yet, deleted ones included. Opening the module calls
+`POST /prints/sync`, which does the same but leaves out prints deleted from
+the module and those that ended less than 15 minutes ago (their energy may
+still be being recorded). Grams per filament come from, in order: the spool
 usage rows recorded for that run (exact spool and price); the 3MF's per-slot
 grams scaled to the grams really used; the total grams as one line.
 
@@ -68,8 +88,8 @@ grams scaled to the grams really used; the total grams as one line.
 | Method and path | Purpose |
 | --- | --- |
 | `GET /rates`, `PUT /rates`, `GET /rates/history` | Rates |
-| `GET /spool-prices`, `PUT/DELETE /spool-prices/{spool_id}` | Roll prices |
-| `GET /prints` (`status`, `unallocated`, `expense`, dates), `POST /prints`, `POST /prints/import` | List, manual entry, import |
+| `GET /spools` | Inventory spools with the €/kg prints use |
+| `GET /prints` (`status`, `unallocated`, `expense`, dates), `POST /prints`, `POST /prints/import`, `POST /prints/sync` | List, manual entry, import |
 | `GET/PATCH/DELETE /prints/{id}`, `PUT /prints/{id}/allocations` | One print, plate split |
 | `GET/POST /products`, `GET/PATCH/DELETE /products/{id}` | Catalogue with cost and price |
 | `POST/GET/DELETE /products/{id}/photo` | Product photo (JPEG, max 1600 px) |
@@ -97,8 +117,7 @@ English as the fallback for every other language. Tabs:
 | Ventas | `/business/sales` | Record a sale (price defaults to the product's price), with cost, fee and profit |
 | Stock | `/business/stock` | Pieces on hand per product, value at cost, movements and manual adjustments |
 | Calculadora | `/business/quote` | Quote from slicer grams, time, pieces per plate and quantity; save, reload and delete quotes |
-| Rollos | `/business/rolls` | Price paid per roll and roll weight, giving the €/kg of each spool |
-| Tarifas | `/business/rates` | All rates; saving adds a version, with the earlier versions listed. Sales channels and their fees |
+| Tarifas | `/business/rates` | The module's rates, and Bambuddy's prices to read; saving adds a version, with the earlier versions listed. Sales channels and their fees |
 
 Amounts are typed with a comma or a dot and sent to the API as decimal
 strings; the browser never does money arithmetic.

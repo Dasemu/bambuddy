@@ -1,10 +1,10 @@
 """Prints: copy from Bambuddy's print log, manual entry, plate split."""
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.business import costing
@@ -15,13 +15,17 @@ from backend.app.business.models import (
     BizPrintFilament,
     BizProduct,
     BizRateSet,
-    BizSpoolPrice,
+    BizSkippedPrint,
 )
 from backend.app.business.money import ZERO, quantize_unit, to_decimal
 from backend.app.business.services.rates import current_rate_set, to_rates
 
 # Upstream status -> ours. "stopped" is a print the user cancelled.
 STATUS_MAP = {"completed": "completed", "failed": "failed", "cancelled": "cancelled", "stopped": "cancelled"}
+
+# Bambuddy writes a run's energy, and may correct its end, shortly after it
+# finishes. The automatic copy freezes costs, so it waits for that.
+SETTLE_TIME = timedelta(minutes=15)
 
 
 class PrintError(Exception):
@@ -34,20 +38,17 @@ class FilamentLine:
     material: str | None = None
     color: str | None = None
     spool_ref: int | None = None
-    eur_per_kg: Decimal | None = None  # None: look up spool price, else the rate default
+    eur_per_kg: Decimal | None = None  # None: the spool's price, else the default
 
 
 async def spool_eur_per_kg(db: AsyncSession, spool_id: int | None) -> Decimal | None:
-    """EUR/kg for an upstream spool: our roll price, else upstream cost_per_kg."""
+    """EUR/kg of an inventory spool. None when it has no price (0 is a free one)."""
     if spool_id is None:
         return None
-    price = (await db.execute(select(BizSpoolPrice).where(BizSpoolPrice.spool_id == spool_id))).scalar_one_or_none()
-    if price is not None and price.roll_grams > 0:
-        return quantize_unit(price.roll_price / price.roll_grams * 1000)
     from backend.app.models.spool import Spool
 
     spool = await db.get(Spool, spool_id)
-    if spool is not None and spool.cost_per_kg:
+    if spool is not None and spool.cost_per_kg is not None:
         return quantize_unit(to_decimal(spool.cost_per_kg))
     return None
 
@@ -59,7 +60,9 @@ async def _build_filaments(db: AsyncSession, lines: list[FilamentLine], rates: c
             raise PrintError("grams cannot be negative")
         kg_price = line.eur_per_kg
         if kg_price is None:
-            kg_price = await spool_eur_per_kg(db, line.spool_ref) or rates.filament_eur_per_kg
+            kg_price = await spool_eur_per_kg(db, line.spool_ref)
+        if kg_price is None:
+            kg_price = rates.filament_eur_per_kg
         use = costing.FilamentUse(line.grams, kg_price)
         uses.append(use)
         rows.append(
@@ -90,7 +93,11 @@ async def create_print(
     thumbnail_path: str | None = None,
     notes: str | None = None,
     rate_set: BizRateSet | None = None,
+    energy_cost: Decimal | None = None,
+    machine_cost: Decimal | None = None,
 ) -> BizPrint:
+    """``energy_cost`` and ``machine_cost`` are amounts Bambuddy already
+    recorded for the print; without them the rates apply."""
     if status not in PRINT_STATUSES:
         raise PrintError(f"status must be one of {', '.join(PRINT_STATUSES)}")
     if duration_seconds < 0:
@@ -99,6 +106,10 @@ async def create_print(
     rates = to_rates(rate_set)
     rows, uses = await _build_filaments(db, filaments, rates)
     cost = costing.plate_cost(uses, duration_seconds, measured_kwh, rates)
+    if energy_cost is not None:
+        cost = replace(cost, energy=energy_cost)
+    if machine_cost is not None:
+        cost = replace(cost, machine=machine_cost)
     record = BizPrint(
         source=source,
         print_log_entry_id=print_log_entry_id,
@@ -191,6 +202,9 @@ async def import_print_log_entry(db: AsyncSession, entry, rate_set: BizRateSet |
     if status is None or entry.started_at is None:
         return None
     measured = quantize_unit(to_decimal(entry.energy_kwh)) if entry.energy_kwh else None
+    # What Bambuddy charged: energy at the price of the hours it was used, wear
+    # at the printer's own rate. Both agree with its archive and statistics.
+    has_energy_cost = measured is not None and entry.energy_cost is not None
     quantity = entry.quantity or 1
     name = entry.print_name or "Impresión"
     return await create_print(
@@ -206,14 +220,24 @@ async def import_print_log_entry(db: AsyncSession, entry, rate_set: BizRateSet |
         upstream_archive_ref=entry.archive_id,
         thumbnail_path=entry.thumbnail_path,
         rate_set=rate_set,
+        energy_cost=quantize_unit(to_decimal(entry.energy_cost)) if has_energy_cost else None,
+        machine_cost=quantize_unit(to_decimal(entry.wear_cost)) if entry.wear_cost else None,
     )
 
 
-async def import_new_prints(db: AsyncSession, since: datetime | None = None) -> list[BizPrint]:
-    """Copy every finished upstream print not imported yet."""
+async def import_new_prints(
+    db: AsyncSession, since: datetime | None = None, *, automatic: bool = False
+) -> list[BizPrint]:
+    """Copy every finished upstream print not imported yet.
+
+    ``automatic`` leaves out prints deleted from the module and those that
+    ended less than SETTLE_TIME ago. Asked for by hand, both are copied.
+    """
     from backend.app.models.print_log import PrintLogEntry
 
-    imported = set((await db.execute(select(BizPrint.print_log_entry_id))).scalars().all())
+    done = set((await db.execute(select(BizPrint.print_log_entry_id))).scalars().all())
+    if automatic:
+        done |= set((await db.execute(select(BizSkippedPrint.print_log_entry_id))).scalars().all())
     query = (
         select(PrintLogEntry)
         .where(PrintLogEntry.status.in_(tuple(STATUS_MAP)))
@@ -222,15 +246,28 @@ async def import_new_prints(db: AsyncSession, since: datetime | None = None) -> 
     )
     if since is not None:
         query = query.where(PrintLogEntry.started_at >= since)
+    entries = [e for e in (await db.execute(query)).scalars().all() if e.id not in done]
+    if automatic:
+        settled = datetime.now(UTC).replace(tzinfo=None) - SETTLE_TIME
+        entries = [e for e in entries if (e.completed_at or e.started_at or settled) <= settled]
+    if not entries:
+        return []
     rate_set = await current_rate_set(db)
     created = []
-    for entry in (await db.execute(query)).scalars().all():
-        if entry.id in imported:
-            continue
+    for entry in entries:
         record = await import_print_log_entry(db, entry, rate_set)
         if record is not None:
             created.append(record)
+    if not automatic:
+        await db.execute(delete(BizSkippedPrint).where(BizSkippedPrint.print_log_entry_id.in_([e.id for e in entries])))
     return created
+
+
+async def delete_print(db: AsyncSession, record: BizPrint) -> None:
+    """Delete the module's copy and keep the automatic import from bringing it back."""
+    if record.print_log_entry_id is not None:
+        db.add(BizSkippedPrint(print_log_entry_id=record.print_log_entry_id))
+    await db.delete(record)
 
 
 # --- Plate split ------------------------------------------------------------------

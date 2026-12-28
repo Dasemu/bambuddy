@@ -11,7 +11,8 @@ on the server. It is licensed under AGPL-3.0, like upstream.
   upstream `main`, betas (`b1`) or daily builds.
 - Fork code lives in its own directories (below). Upstream files are touched as
   little as possible, and every touched file is listed here.
-- Never alter upstream tables. Fork tables use the `biz_` prefix.
+- Never alter upstream tables, and do not store a value upstream already has:
+  read it from there. Fork tables use the `biz_` prefix.
 - Reuse upstream data, auth, UI components and i18n. Keep upstream code style.
 - UI strings of the module are in Castilian Spanish; code, comments, docs and
   commits are in English. Commits follow Conventional Commits.
@@ -45,6 +46,7 @@ not listed here stops the weekly sync for a human to look at.
 - `frontend/src/components/Layout.tsx`
 - `frontend/src/components/ModelViewerModal.tsx`
 - `frontend/src/pages/FileManagerPage.tsx`
+- `frontend/src/components/spool-form/AdditionalSection.tsx`
 - `frontend/scripts/check-i18n-parity.mjs`
 - `frontend/vitest.config.ts`
 <!-- touched-files:end -->
@@ -57,6 +59,7 @@ not listed here stops the weekly sync for a human to look at.
 | `frontend/src/App.tsx` | Two lazy page imports and the `business/*` and `editor/:fileId?` routes, each marked `fork:` |
 | `frontend/src/components/Layout.tsx` | Two imports, and `...editorNavItems` and `...businessNavItems` after the Stats entry, each marked `fork:` |
 | `frontend/src/components/ModelViewerModal.tsx` | Optional `extraActions` prop shown before the slicer button, marked `fork:` |
+| `frontend/src/components/spool-form/AdditionalSection.tsx` | One import and `<RollPriceField>` after the cost per kg, each marked `fork:` |
 | `frontend/src/pages/FileManagerPage.tsx` | "Edit in 3D" in a file's menu and in its 3D preview, marked `fork:` |
 | `frontend/scripts/check-i18n-parity.mjs` | Check 5 (keys used in code exist in `en.ts`) skips `src/business/` and `src/editor/`, whose keys live in their own namespaces and are checked by their own `__tests__/i18n.test.ts` |
 | `frontend/vitest.config.ts` | One extra setup file, `src/business/testing/hideFromUpstreamTests.ts`, that leaves the fork's entries out of the sidebar in upstream's tests (they list the whole sidebar) |

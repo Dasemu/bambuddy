@@ -1,19 +1,18 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { useToast } from '../../contexts/ToastContext';
 import { businessApi, ROUNDING_RULES, type Rates, type RatesUpdate, type RoundingRule } from '../api';
-import { DecimalInput, Field, IntInput, inputClass } from '../components/fields';
+import { DecimalInput, Field, IntInput, Row, inputClass } from '../components/fields';
 import { decimalToInput, formatDateTime, formatDecimal, formatEur, parseDecimalInput } from '../format';
 import { BUSINESS_NS } from '../i18n/register';
 import { ChannelsCard } from './ChannelsCard';
 import { DeployCard } from './DeployCard';
 
 const DECIMAL_FIELDS = [
-  ['filament_eur_per_kg', 'rates.filament'],
-  ['energy_eur_per_kwh', 'rates.energy'],
   ['printer_power_kw', 'rates.power'],
   ['machine_eur_per_hour', 'rates.machine'],
   ['labour_eur_per_hour', 'rates.labour'],
@@ -25,8 +24,6 @@ type Form = Record<DecimalKey, string> & { rounding_rule: RoundingRule; cost_win
 
 function toForm(r: Rates): Form {
   return {
-    filament_eur_per_kg: decimalToInput(r.filament_eur_per_kg),
-    energy_eur_per_kwh: decimalToInput(r.energy_eur_per_kwh),
     printer_power_kw: decimalToInput(r.printer_power_kw),
     machine_eur_per_hour: decimalToInput(r.machine_eur_per_hour),
     labour_eur_per_hour: decimalToInput(r.labour_eur_per_hour),
@@ -42,8 +39,13 @@ export function RatesTab() {
   const { t } = useTranslation(BUSINESS_NS);
   const { showToast } = useToast();
   const queryClient = useQueryClient();
-  const rates = useQuery({ queryKey: ['business', 'rates'], queryFn: businessApi.getRates });
-  const history = useQuery({ queryKey: ['business', 'rates', 'history'], queryFn: businessApi.getRatesHistory });
+  const rates = useQuery({ queryKey: ['business', 'rates'], queryFn: businessApi.getRates, refetchOnMount: 'always' });
+  const history = useQuery({
+    queryKey: ['business', 'rates', 'history'],
+    queryFn: businessApi.getRatesHistory,
+    enabled: rates.isFetched && !rates.isFetching, // reading the rates can add a version
+    refetchOnMount: 'always',
+  });
   const [form, setForm] = useState<Form | null>(null);
 
   useEffect(() => {
@@ -79,9 +81,19 @@ export function RatesTab() {
     <div className="grid gap-4 lg:grid-cols-2">
       <Card className="p-4 space-y-4">
         <p className="text-sm text-bambu-gray">{t('rates.help')}</p>
+        <div className="rounded-lg bg-bambu-dark p-3 text-sm">
+          <Row label={t('rates.filament')} value={`${formatEur(rates.data?.filament_eur_per_kg)}/kg`} />
+          <Row label={t('rates.energy')} value={`${formatEur(rates.data?.energy_eur_per_kwh, true)}/kWh`} />
+          <p className="text-xs text-bambu-gray mt-1">
+            {t('rates.fromSettings')}{' '}
+            <Link to="/settings" className="text-bambu-green hover:underline">
+              {t('rates.openSettings')}
+            </Link>
+          </p>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           {DECIMAL_FIELDS.map(([key, label]) => (
-            <Field key={key} label={t(label)}>
+            <Field key={key} label={t(label)} help={key === 'machine_eur_per_hour' ? t('rates.machineHelp') : undefined}>
               <DecimalInput value={form[key]} onChange={(v) => setForm({ ...form, [key]: v })} />
             </Field>
           ))}
