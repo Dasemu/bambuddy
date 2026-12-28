@@ -10,7 +10,8 @@ Definitions:
 - revenue, fees, cost of sales: from the sales recorded in the month, with the
   cost frozen on each sale (sales whose cost was unknown count no cost);
 - gross profit: revenue - fees - cost of sales;
-- net profit: gross profit - failure expense;
+- purchases: spare parts and other things bought in the month;
+- net profit: gross profit - failure expense - purchases;
 - failure rate: failed and cancelled prints / all prints, as a percentage.
 """
 
@@ -23,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.business.config import business_timezone
-from backend.app.business.models import BizPrint, BizSale
+from backend.app.business.models import BizExpense, BizPrint, BizSale
 from backend.app.business.money import ZERO, quantize_cents
 
 
@@ -36,6 +37,7 @@ class MonthFigures:
     failed_grams: Decimal = ZERO
     production_cost: Decimal = ZERO
     failure_expense: Decimal = ZERO
+    purchases: Decimal = ZERO
     pieces_good: int = 0
     pieces_rejected: int = 0
     units_sold: int = 0
@@ -49,7 +51,7 @@ class MonthFigures:
 
     @property
     def net_profit(self) -> Decimal:
-        return quantize_cents(self.gross_profit - self.failure_expense)
+        return quantize_cents(self.gross_profit - self.failure_expense - self.purchases)
 
     @property
     def failure_rate(self) -> Decimal | None:
@@ -99,6 +101,13 @@ def utc_bounds(first: str, last: str, tz: ZoneInfo) -> tuple[datetime, datetime]
     return start.astimezone(UTC).replace(tzinfo=None), end.astimezone(UTC).replace(tzinfo=None)
 
 
+def expense_period(first: str, last: str):
+    """Conditions for the expenses of these months. Their dates are local days."""
+    y, m = map(int, last.split("-"))
+    end = date(y + 1, 1, 1) if m == 12 else date(y, m + 1, 1)
+    return BizExpense.spent_on >= date.fromisoformat(f"{first}-01"), BizExpense.spent_on < end
+
+
 def add_print(fig: MonthFigures, record: BizPrint) -> None:
     fig.prints += 1
     fig.filament_grams += record.total_grams
@@ -128,6 +137,7 @@ def _sum_into(total: MonthFigures, fig: MonthFigures) -> None:
         "failed_grams",
         "production_cost",
         "failure_expense",
+        "purchases",
         "pieces_good",
         "pieces_rejected",
         "units_sold",
@@ -169,6 +179,10 @@ async def build_dashboard(
         pf.units_sold += sale.quantity
         pf.revenue += sale.revenue
         pf.profit += sale.profit if sale.profit is not None else ZERO  # unknown cost: no profit counted
+
+    expenses = select(BizExpense).where(*expense_period(first, last))
+    for expense in (await db.execute(expenses)).scalars():
+        figures[expense.spent_on.strftime("%Y-%m")].purchases += expense.amount
 
     totals = MonthFigures(month=f"{first}/{last}")
     for k in keys:

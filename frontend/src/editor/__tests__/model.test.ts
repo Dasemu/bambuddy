@@ -16,6 +16,7 @@ import {
 } from '../model/geometry';
 import { isEditableFile } from '../model/editable';
 import { loadModel } from '../model/load';
+import { asPurgeObject, isPurgeObject } from '../model/purge';
 import { paintForPiece } from '../model/paint';
 import { plateOrigin, read3mf } from '../model/read3mf';
 import { DEFAULT_BED, type Part } from '../model/types';
@@ -189,6 +190,15 @@ describe('3MF', () => {
     const [a, b] = [objectBox(copy), objectBox(moved)];
     expect(a.min.distanceTo(b.min)).toBeLessThan(1e-3);
     expect(a.max.distanceTo(b.max)).toBeLessThan(1e-3);
+  });
+
+  it('marks one copy for purging and leaves the other as it was', async () => {
+    const plain = objectFromParts('Triceratops', [part(new BoxGeometry(10, 10, 10))], { settings: [['wall_loops', '3']] });
+    const purge = asPurgeObject({ ...plain }, true);
+    const back = await read3mf(await write3mf([plain, purge], { projectSettings: settings }, null));
+    expect(back.objects.map(isPurgeObject)).toEqual([false, true]);
+    expect(back.objects[1].settings).toEqual([['wall_loops', '3'], ['flush_into_objects', '1']]);
+    expect(asPurgeObject(back.objects[1], false).settings).toEqual([['wall_loops', '3']]);
   });
 
   it('reads one plate of a project with several, moved to the origin', async () => {

@@ -5,6 +5,7 @@ import { Vector3 } from 'three';
 import { Button } from '../../components/Button';
 import { EDITOR_NS } from '../i18n/register';
 import { mirrored, objectBox, rotated, scaled, translated } from '../model/geometry';
+import { asPurgeObject, isPurgeObject } from '../model/purge';
 import type { Bed, EditorObject } from '../model/types';
 import { NumberField } from './NumberField';
 
@@ -152,6 +153,15 @@ export function ObjectPanel({ object, colors, bed, onChange }: ObjectPanelProps)
               </button>
             ))}
           </div>
+          <label className="flex items-center gap-2 pt-1 text-sm text-bambu-gray">
+            <input
+              type="checkbox"
+              checked={isPurgeObject(object)}
+              onChange={(e) => onChange(asPurgeObject(object, e.target.checked))}
+            />
+            {t('purge.use')}
+          </label>
+          {isPurgeObject(object) && <p className="text-xs text-bambu-gray">{t('purge.hint')}</p>}
         </Section>
       )}
     </div>

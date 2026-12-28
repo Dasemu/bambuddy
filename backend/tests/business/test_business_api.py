@@ -8,6 +8,7 @@ import pytest
 from httpx import AsyncClient
 from PIL import Image
 
+from backend.app.business.models import BizRateSet
 from backend.app.models.archive import PrintArchive
 from backend.app.models.print_log import PrintLogEntry
 from backend.app.models.spool import Spool
@@ -18,9 +19,6 @@ pytestmark = pytest.mark.integration
 API = "/api/v1/business"
 BAMBUDDY_PRICES = {"default_filament_cost": 20, "energy_cost_per_kwh": 0.20}
 RATES = {
-    "printer_power_kw": "0.12",
-    "machine_eur_per_hour": "0.30",
-    "labour_eur_per_hour": "15",
     "price_multiplier": "2.5",
     "rounding_rule": "end_90",
 }
@@ -54,7 +52,7 @@ async def _manual_print(client: AsyncClient, **overrides) -> dict:
 
 
 async def _product(client: AsyncClient, **overrides) -> dict:
-    body = {"name": "Dragón", "reference_grams": "20", "labour_minutes": "10", "extras": []}
+    body = {"name": "Dragón", "reference_grams": "20", "extras": []}
     body.update(overrides)
     resp = await client.post(f"{API}/products", json=body)
     assert resp.status_code == 201, resp.text
@@ -71,31 +69,49 @@ class TestRates:
         assert D(body["energy_eur_per_kwh"]) == D("0.18")
         assert body["rounding_rule"] == "end_90"
 
-        kept = (await async_client.put(f"{API}/rates", json={"labour_eur_per_hour": "18"})).json()
+        kept = (await async_client.put(f"{API}/rates", json={"price_multiplier": "3"})).json()
         await _set_bambuddy_prices(async_client, default_filament_cost=30, energy_cost_per_kwh=0.18)
         changed = (await async_client.get(f"{API}/rates")).json()
         assert changed["id"] != kept["id"]
         assert D(changed["filament_eur_per_kg"]) == D(30)
-        assert D(changed["labour_eur_per_hour"]) == D(18)
+        assert D(changed["price_multiplier"]) == D(3)
         assert (await async_client.get(f"{API}/rates")).json()["id"] == changed["id"]  # no change, no version
 
     async def test_bambuddy_prices_cannot_be_set_here(self, async_client: AsyncClient):
         for field in ("filament_eur_per_kg", "energy_eur_per_kwh"):
             assert (await async_client.put(f"{API}/rates", json={field: "9"})).status_code == 422
 
+    async def test_free_electricity_is_a_price(self, async_client: AsyncClient):
+        """0 EUR/kWh means free, not "not set": the default price must not come back."""
+        await _set_bambuddy_prices(async_client, energy_cost_per_kwh=0)
+        assert D((await async_client.get(f"{API}/rates")).json()["energy_eur_per_kwh"]) == 0
+        body = await _manual_print(async_client)
+        assert body["energy_cost"] == "0.0000"
+        assert body["total_cost"] == body["filament_cost"]
+
+    async def test_retired_rates_are_refused_and_not_used(self, async_client: AsyncClient, db_session):
+        for field in ("printer_power_kw", "machine_eur_per_hour", "labour_eur_per_hour"):
+            assert (await async_client.put(f"{API}/rates", json={field: "9"})).status_code == 422
+        await _set_bambuddy_prices(async_client)
+        old = {"printer_power_kw": D(9), "machine_eur_per_hour": D(9), "labour_eur_per_hour": D(9)}
+        prices = {"filament_eur_per_kg": D(20), "energy_eur_per_kwh": D("0.2"), "price_multiplier": D(2)}
+        db_session.add(BizRateSet(**old, **prices, rounding_rule="none"))
+        await db_session.commit()
+        assert (await _manual_print(async_client))["total_cost"] == "1.7480"
+
     async def test_update_adds_a_version(self, async_client: AsyncClient):
         await _set_bambuddy_prices(async_client)
         first = (await async_client.get(f"{API}/rates")).json()
-        second = await _set_rates(async_client, labour_eur_per_hour="18,50")
+        second = await _set_rates(async_client, price_multiplier="2,75")
         assert second["id"] != first["id"]
-        assert second["labour_eur_per_hour"] == "18.5000"
+        assert second["price_multiplier"] == "2.7500"
         history = (await async_client.get(f"{API}/rates/history")).json()
         assert [h["id"] for h in history][:2] == [second["id"], first["id"]]
 
     async def test_invalid_values_rejected(self, async_client: AsyncClient):
         assert (await async_client.put(f"{API}/rates", json={"price_multiplier": "0"})).status_code == 422
         assert (await async_client.put(f"{API}/rates", json={"rounding_rule": "nope"})).status_code == 422
-        assert (await async_client.put(f"{API}/rates", json={"labour_eur_per_hour": "abc"})).status_code == 422
+        assert (await async_client.put(f"{API}/rates", json={"price_multiplier": "abc"})).status_code == 422
 
 
 class TestManualPrints:
@@ -104,8 +120,8 @@ class TestManualPrints:
         body = await _manual_print(async_client)
         assert body["filament_cost"] == "1.7000"
         assert body["energy_cost"] == "0.0480"
-        assert body["machine_cost"] == "0.6000"
-        assert body["total_cost"] == "2.3480"
+        assert body["machine_cost"] == "0.0000"  # wear comes only from the printer in Bambuddy
+        assert body["total_cost"] == "1.7480"
         assert body["unallocated"] is True
         assert body["is_expense"] is False
 
@@ -115,7 +131,7 @@ class TestManualPrints:
         await _set_bambuddy_prices(async_client, default_filament_cost=40)
         after = await _manual_print(async_client)
         again = (await async_client.get(f"{API}/prints/{before['id']}")).json()
-        assert again["total_cost"] == "2.3480"
+        assert again["total_cost"] == "1.7480"
         assert again["rate_set_id"] == before["rate_set_id"]
         assert after["filament_cost"] == "3.4000"
         assert after["rate_set_id"] != before["rate_set_id"]
@@ -249,9 +265,16 @@ class TestImport:
         db_session.add_all(
             [
                 PrintLogEntry(
-                    print_name="Medida", started_at=T0, energy_kwh=0.5, energy_cost=0.04, wear_cost=0.75, **common
+                    print_name="Medida",
+                    printer_id=1,
+                    started_at=T0,
+                    energy_kwh=0.5,
+                    energy_cost=0.04,
+                    wear_cost=0.75,
+                    **common,
                 ),
-                PrintLogEntry(print_name="Sin datos", started_at=T0 + timedelta(hours=2), **common),
+                PrintLogEntry(print_name="Sin medir", printer_id=1, started_at=T0 + timedelta(hours=2), **common),
+                PrintLogEntry(print_name="Sin enchufe", printer_id=2, started_at=T0 + timedelta(hours=4), **common),
             ]
         )
         await db_session.commit()
@@ -259,8 +282,12 @@ class TestImport:
         assert prints["Medida"]["energy_cost"] == "0.0400"
         assert prints["Medida"]["machine_cost"] == "0.7500"
         assert prints["Medida"]["total_cost"] == "0.9900"  # 0.20 + 0.04 + 0.75
-        assert prints["Sin datos"]["energy_cost"] == "0.0240"  # 0.12 kW x 1 h x 0.20
-        assert prints["Sin datos"]["machine_cost"] == "0.3000"
+        # Not measured: the same printer's measured average, 0.5 kW x 1 h x 0.20.
+        assert prints["Sin medir"]["energy_cost"] == "0.1000"
+        assert prints["Sin medir"]["energy_measured"] is False
+        assert prints["Sin medir"]["machine_cost"] == "0.0000"
+        # A printer never measured: the general estimate, 0.12 kW x 1 h x 0.20.
+        assert prints["Sin enchufe"]["energy_cost"] == "0.0240"
 
     async def test_sync_leaves_out_deleted_and_just_finished_prints(self, async_client: AsyncClient, db_session):
         now = datetime.now(UTC).replace(tzinfo=None)
@@ -319,8 +346,8 @@ class TestProductsAndSplit:
     async def test_mixed_plate_split_by_grams_and_product_cost(self, async_client: AsyncClient):
         await _set_rates(async_client)
         dragon = await _product(async_client, extras=[{"name": "Pintura", "unit_cost": "0.80"}])
-        keyring = await _product(async_client, name="Llavero", reference_grams="5", labour_minutes="2")
-        plate = await _manual_print(async_client, duration_minutes=120)  # total 2.3480
+        keyring = await _product(async_client, name="Llavero", reference_grams="5")
+        plate = await _manual_print(async_client, duration_minutes=120)  # total 1.7480
 
         resp = await async_client.put(
             f"{API}/prints/{plate['id']}/allocations",
@@ -331,20 +358,19 @@ class TestProductsAndSplit:
         )
         assert resp.status_code == 200, resp.text
         allocations = {a["product_id"]: a for a in resp.json()["allocations"]}
-        assert allocations[dragon["id"]]["cost_share"] == "1.8784"  # 80 %
-        assert allocations[keyring["id"]]["cost_share"] == "0.4696"  # 20 %
-        assert allocations[dragon["id"]]["unit_cost"] == "0.6261"  # 1.8784 / 3 good
+        assert allocations[dragon["id"]]["cost_share"] == "1.3984"  # 80 %
+        assert allocations[keyring["id"]]["cost_share"] == "0.3496"  # 20 %
+        assert allocations[dragon["id"]]["unit_cost"] == "0.4661"  # 1.3984 / 3 good
         assert resp.json()["unallocated"] is False
 
         detail = (await async_client.get(f"{API}/products/{dragon['id']}")).json()
         cost = detail["cost"]
         assert cost["good_pieces"] == 3 and cost["rejected_pieces"] == 1
-        assert cost["production_per_piece"] == "0.6261"
-        assert cost["labour_per_piece"] == "2.5000"  # 10 min at 15 EUR/h
+        assert cost["production_per_piece"] == "0.4661"
         assert cost["extras_per_piece"] == "0.8000"
-        assert cost["cost_per_piece"] == "3.9261"
-        assert cost["price"]["price"] == "9.90"  # 3.9261 x 2.5 = 9.815 -> next .90
-        assert cost["price"]["margin"] == "5.97"
+        assert cost["cost_per_piece"] == "1.2661"
+        assert cost["price"]["price"] == "3.90"  # 1.2661 x 2.5 = 3.165 -> next .90
+        assert cost["price"]["margin"] == "2.63"
         assert detail["history"][0]["print_id"] == plate["id"]
 
     async def test_grams_override_and_resplit(self, async_client: AsyncClient):
@@ -360,7 +386,7 @@ class TestProductsAndSplit:
             ],
         )
         shares = [D(x["cost_share"]) for x in resp.json()["allocations"]]
-        assert shares == [D("1.1740"), D("1.1740")]
+        assert shares == [D("0.8740"), D("0.8740")]
         assert sum(shares) == D(plate["total_cost"])
         cleared = await async_client.put(f"{API}/prints/{plate['id']}/allocations", json=[])
         assert cleared.json()["allocations"] == []
@@ -378,7 +404,7 @@ class TestProductsAndSplit:
 
     async def test_cost_window_averages_recent_runs(self, async_client: AsyncClient):
         await _set_rates(async_client, cost_window=2)
-        product = await _product(async_client, labour_minutes="0")
+        product = await _product(async_client)
         for day, minutes in enumerate([600, 120, 120]):  # oldest run is expensive
             plate = await _manual_print(
                 async_client, started_at=(T0 + timedelta(days=day)).isoformat(), duration_minutes=minutes
@@ -388,7 +414,7 @@ class TestProductsAndSplit:
             )
         cost = (await async_client.get(f"{API}/products/{product['id']}")).json()["cost"]
         assert cost["batches"] == 2
-        assert cost["production_per_piece"] == "2.3480"
+        assert cost["production_per_piece"] == "1.7480"
 
     async def test_manual_price_override_and_patch(self, async_client: AsyncClient):
         await _set_rates(async_client)
@@ -456,17 +482,16 @@ class TestQuote:
                 "print_minutes_per_plate": "120",
                 "pieces_per_plate": 4,
                 "quantity": 10,
-                "labour_minutes_per_piece": "10",
                 "extras_per_piece": "0,80",
             },
         )
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["plates"] == 3
-        assert body["plate_total"] == "2.3480"
-        assert body["unit_cost"] == "3.8870"
-        assert body["unit_price"]["price"] == "9.90"
-        assert body["total_price"] == "99.00"
+        assert body["plate_total"] == "1.7480"
+        assert body["unit_cost"] == "1.2370"
+        assert body["unit_price"]["price"] == "3.90"
+        assert body["total_price"] == "39.00"
 
     async def test_quote_validation(self, async_client: AsyncClient):
         bad = {"grams_per_plate": "0", "print_minutes_per_plate": "1", "pieces_per_plate": 1, "quantity": 1}
@@ -513,22 +538,22 @@ class TestSalesAndStock:
         await _set_rates(async_client)
         product = await _product(async_client)
         await _allocated_print(async_client, product["id"])
-        # plate 2.348 / 4 = 0.587 + labour 2.50 = 3.087 per piece; x 2.5 = 7.7175 -> 7.90
+        # plate 1.748 / 4 = 0.437 per piece; x 2.5 = 1.0925 -> 1.90
         resp = await async_client.post(
             f"{API}/sales", json={"product_id": product["id"], "quantity": 3, "sold_at": T0.isoformat()}
         )
         assert resp.status_code == 201, resp.text
         sale = resp.json()
-        assert sale["unit_price"] == "7.9000"
-        assert sale["unit_cost"] == "3.0870"
-        assert (sale["revenue"], sale["cost"], sale["fee"], sale["profit"]) == ("23.70", "9.2610", "0.00", "14.4400")
-        assert sale["margin_pct"] == "60.9"
+        assert sale["unit_price"] == "1.9000"
+        assert sale["unit_cost"] == "0.4370"
+        assert (sale["revenue"], sale["cost"], sale["fee"], sale["profit"]) == ("5.70", "1.3110", "0.00", "4.3900")
+        assert sale["margin_pct"] == "77.0"
         assert sale["channel_name"] == "Venta física"
 
         # A later rate change does not touch the recorded sale.
-        await _set_rates(async_client, labour_eur_per_hour="30")
+        await _set_rates(async_client, price_multiplier="4")
         again = (await async_client.get(f"{API}/sales")).json()[0]
-        assert again["unit_cost"] == "3.0870" and again["profit"] == "14.4400"
+        assert again["unit_cost"] == "0.4370" and again["profit"] == "4.3900"
 
     async def test_channel_fee_applies_to_new_sales_only(self, async_client: AsyncClient):
         await _set_rates(async_client)
@@ -551,7 +576,7 @@ class TestSalesAndStock:
                 },
             )
         ).json()
-        assert (sale["revenue"], sale["fee"], sale["profit"]) == ("19.80", "2.33", "11.3000")
+        assert (sale["revenue"], sale["fee"], sale["profit"]) == ("19.80", "2.33", "16.6000")
         patched = await async_client.patch(f"{API}/channels/{channel['id']}", json={"fee_pct": "20"})
         assert patched.status_code == 200
         assert (await async_client.get(f"{API}/sales")).json()[0]["fee"] == "2.33"
@@ -578,7 +603,7 @@ class TestSalesAndStock:
         assert adj.status_code == 201, adj.text
         stock = await _stock(async_client, product["id"])
         assert (stock["adjusted"], stock["on_hand"]) == (2, 1)
-        assert stock["value"] == "3.0870"
+        assert stock["value"] == "0.4370"
 
         # Re-splitting the plate rewrites its production.
         await async_client.put(
@@ -646,6 +671,25 @@ class TestSalesAndStock:
         assert sale["sold_at"].startswith("2026-12-01T11:00:00")
 
 
+class TestExpenses:
+    async def test_create_list_and_delete(self, async_client: AsyncClient):
+        for name, day in [("Boquilla 0.4", "2026-12-03"), ("Correas", "2026-12-20")]:
+            body = {"name": name, "amount": "12,5", "spent_on": day}
+            resp = await async_client.post(f"{API}/expenses", json=body)
+            assert resp.status_code == 201, resp.text
+            assert resp.json()["amount"] == "12.50"
+        listed = (await async_client.get(f"{API}/expenses")).json()
+        assert [e["name"] for e in listed] == ["Correas", "Boquilla 0.4"]
+        assert (await async_client.delete(f"{API}/expenses/{listed[0]['id']}")).status_code == 204
+        assert (await async_client.delete(f"{API}/expenses/{listed[0]['id']}")).status_code == 404
+        assert len((await async_client.get(f"{API}/expenses")).json()) == 1
+
+    async def test_amount_must_be_positive(self, async_client: AsyncClient):
+        for amount in ("0", "-3", "abc"):
+            body = {"name": "Boquilla", "amount": amount, "spent_on": "2026-12-03"}
+            assert (await async_client.post(f"{API}/expenses", json=body)).status_code == 422, amount
+
+
 class TestSavedQuotes:
     async def test_saved_quote_keeps_its_rates(self, async_client: AsyncClient):
         await _set_rates(async_client)
@@ -656,18 +700,17 @@ class TestSavedQuotes:
                 "print_minutes_per_plate": "120",
                 "pieces_per_plate": 4,
                 "quantity": 10,
-                "labour_minutes_per_piece": "10",
                 "extras_per_piece": "0,80",
             },
         }
         resp = await async_client.post(f"{API}/quotes", json=body)
         assert resp.status_code == 201, resp.text
         saved = resp.json()
-        assert saved["result"]["unit_cost"] == "3.8870"
-        assert saved["result"]["total_price"] == "99.00"
-        await _set_rates(async_client, labour_eur_per_hour="30")
+        assert saved["result"]["unit_cost"] == "1.2370"
+        assert saved["result"]["total_price"] == "39.00"
+        await _set_rates(async_client, price_multiplier="4")
         listed = (await async_client.get(f"{API}/quotes")).json()
-        assert listed[0]["result"]["unit_cost"] == "3.8870"
+        assert listed[0]["result"]["unit_cost"] == "1.2370"
         assert listed[0]["input"]["extras_per_piece"] == "0.8000"
         assert (await async_client.delete(f"{API}/quotes/{saved['id']}")).status_code == 204
         assert (await async_client.get(f"{API}/quotes")).json() == []

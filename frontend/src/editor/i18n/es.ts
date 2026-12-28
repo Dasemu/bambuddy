@@ -37,6 +37,11 @@ export default {
   duplicate: 'Duplicar',
   remove: 'Quitar',
   filament: 'Filamento',
+  purge: {
+    use: 'Usar como purga',
+    hint: 'Aprovecha el filamento que se tira al cambiar de color, así que saldrá con mezclas. Compensa si es grande y tan alta como la zona con cambios. Necesita la torre de purga activada y el mismo material.',
+    mark: 'purga',
+  },
   pick: 'Selecciona una pieza para editarla.',
   position: 'Posición (mm)',
   size: 'Tamaño (mm)',

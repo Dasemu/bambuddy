@@ -12,7 +12,10 @@ from backend.app.business.money import CENT, UNIT, ZERO, quantize_cents, quantiz
 
 GRAMS_PER_KG = Decimal(1000)
 SECONDS_PER_HOUR = Decimal(3600)
-MINUTES_PER_HOUR = Decimal(60)
+
+# Average draw of a desktop printer on PLA. Estimates the electricity of a print
+# only when no smart plug has ever measured one (see services/prints.py).
+ESTIMATED_POWER_KW = Decimal("0.12")
 
 
 class RoundingRule(StrEnum):
@@ -29,9 +32,6 @@ class Rates:
 
     filament_eur_per_kg: Decimal  # when the spool has no price
     energy_eur_per_kwh: Decimal
-    printer_power_kw: Decimal  # when no smart plug measured the print
-    machine_eur_per_hour: Decimal  # wear and depreciation
-    labour_eur_per_hour: Decimal
     price_multiplier: Decimal
     rounding_rule: RoundingRule
 
@@ -46,7 +46,7 @@ class FilamentUse:
 class PlateCost:
     filament: Decimal
     energy: Decimal
-    machine: Decimal
+    machine: Decimal  # wear, as Bambuddy recorded it for the printer
 
     @property
     def total(self) -> Decimal:
@@ -57,22 +57,29 @@ def filament_cost(uses: list[FilamentUse]) -> Decimal:
     return quantize_unit(sum((u.grams / GRAMS_PER_KG * u.eur_per_kg for u in uses), ZERO))
 
 
-def energy_kwh(duration_seconds: int, measured_kwh: Decimal | None, rates: Rates) -> Decimal:
+def energy_kwh(duration_seconds: int, measured_kwh: Decimal | None, power_kw: Decimal = ESTIMATED_POWER_KW) -> Decimal:
     """Measured kWh when a smart plug recorded it, else power x time."""
     if measured_kwh is not None:
         return measured_kwh
-    return Decimal(duration_seconds) / SECONDS_PER_HOUR * rates.printer_power_kw
+    return Decimal(duration_seconds) / SECONDS_PER_HOUR * power_kw
 
 
-def plate_cost(uses: list[FilamentUse], duration_seconds: int, measured_kwh: Decimal | None, rates: Rates) -> PlateCost:
-    """Cost of one print (plate): filament + electricity + machine wear."""
+def plate_cost(
+    uses: list[FilamentUse],
+    duration_seconds: int,
+    measured_kwh: Decimal | None,
+    rates: Rates,
+    wear: Decimal = ZERO,
+    power_kw: Decimal = ESTIMATED_POWER_KW,
+) -> PlateCost:
+    """Cost of one print (plate): filament + electricity + the printer's wear, if any."""
     if duration_seconds < 0:
         raise ValueError("duration cannot be negative")
-    kwh = energy_kwh(duration_seconds, measured_kwh, rates)
+    kwh = energy_kwh(duration_seconds, measured_kwh, power_kw)
     return PlateCost(
         filament=filament_cost(uses),
         energy=quantize_unit(kwh * rates.energy_eur_per_kwh),
-        machine=quantize_unit(Decimal(duration_seconds) / SECONDS_PER_HOUR * rates.machine_eur_per_hour),
+        machine=quantize_unit(wear),
     )
 
 
@@ -139,13 +146,9 @@ def unit_production_cost(plate_share: Decimal, good: int) -> Decimal | None:
     return quantize_unit(plate_share / good)
 
 
-def labour_cost(minutes_per_piece: Decimal, rates: Rates) -> Decimal:
-    return quantize_unit(minutes_per_piece / MINUTES_PER_HOUR * rates.labour_eur_per_hour)
-
-
-def piece_cost(production: Decimal, minutes_per_piece: Decimal, extras_per_piece: Decimal, rates: Rates) -> Decimal:
+def piece_cost(production: Decimal, extras_per_piece: Decimal) -> Decimal:
     """Full cost of one good piece."""
-    return quantize_unit(production + labour_cost(minutes_per_piece, rates) + extras_per_piece)
+    return quantize_unit(production + extras_per_piece)
 
 
 def apply_rounding(amount: Decimal, rule: RoundingRule) -> Decimal:
@@ -199,7 +202,6 @@ class QuoteInput:
     print_seconds_per_plate: int
     pieces_per_plate: int
     quantity: int
-    labour_minutes_per_piece: Decimal
     extras_per_piece: Decimal
     multiplier: Decimal | None = None
     rounding_rule: RoundingRule | None = None
@@ -215,15 +217,17 @@ class QuoteResult:
     total_price: Decimal
 
 
-def quote(q: QuoteInput, rates: Rates) -> QuoteResult:
+def quote(q: QuoteInput, rates: Rates, power_kw: Decimal = ESTIMATED_POWER_KW) -> QuoteResult:
     """Estimate from slicer numbers, before printing. Same formulas as real prints."""
     if q.pieces_per_plate <= 0 or q.quantity <= 0:
         raise ValueError("pieces per plate and quantity must be positive")
     plates = -(-q.quantity // q.pieces_per_plate)  # ceil
     kg_price = q.eur_per_kg if q.eur_per_kg is not None else rates.filament_eur_per_kg
-    plate = plate_cost([FilamentUse(q.grams_per_plate, kg_price)], q.print_seconds_per_plate, None, rates)
+    plate = plate_cost(
+        [FilamentUse(q.grams_per_plate, kg_price)], q.print_seconds_per_plate, None, rates, power_kw=power_kw
+    )
     production = quantize_unit(plate.total / q.pieces_per_plate)
-    unit = piece_cost(production, q.labour_minutes_per_piece, q.extras_per_piece, rates)
+    unit = piece_cost(production, q.extras_per_piece)
     priced = price_for(unit, q.multiplier or rates.price_multiplier, q.rounding_rule or rates.rounding_rule)
     return QuoteResult(
         plates=plates,

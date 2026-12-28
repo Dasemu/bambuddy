@@ -35,7 +35,7 @@ export function DashboardTab() {
   const rows = (data?.months ?? []).map((m: MonthFigures) => ({
     label: formatMonth(m.month),
     revenue: Number(m.revenue),
-    costs: Number(m.cost_of_sales) + Number(m.fees) + Number(m.failure_expense),
+    costs: Number(m.cost_of_sales) + Number(m.fees) + Number(m.failure_expense) + Number(m.purchases),
     profit: Number(m.net_profit),
     grams: Number(m.filament_grams) - Number(m.failed_grams),
     failed: Number(m.failed_grams),
@@ -69,6 +69,7 @@ export function DashboardTab() {
             />
             <Kpi label={t('dashboard.productionCost')} value={formatEur(totals.production_cost)} />
             <Kpi label={t('dashboard.failureExpense')} value={formatEur(totals.failure_expense)} />
+            <Kpi label={t('dashboard.purchases')} value={formatEur(totals.purchases)} />
             <Kpi label={t('dashboard.filament')} value={`${formatDecimal(String(Number(totals.filament_grams) / 1000), 2)} kg`} />
             <Kpi label={t('dashboard.failureRate')} value={formatPct(totals.failure_rate)} sub={`${totals.failed_prints} / ${totals.prints}`} />
             <Kpi label={t('dashboard.unitsSold')} value={String(totals.units_sold)} />

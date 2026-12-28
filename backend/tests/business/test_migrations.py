@@ -51,11 +51,10 @@ async def _upgrade_from_v1(conn, rates: list[tuple[str, str]], settings: dict[st
     """Upgrade a version 1 database with these (filament, energy) rates; the settings after it."""
     await migrations.run_migrations(conn)
     await conn.execute(text("UPDATE biz_schema_version SET version = 1"))
-    fixed = {"printer_power_kw": 0, "machine_eur_per_hour": 0, "labour_eur_per_hour": 0, "price_multiplier": 1}
     for filament, energy in rates:
         await conn.execute(
             insert(models.BizRateSet).values(
-                filament_eur_per_kg=D(filament), energy_eur_per_kwh=D(energy), rounding_rule="none", **fixed
+                filament_eur_per_kg=D(filament), energy_eur_per_kwh=D(energy), rounding_rule="none", price_multiplier=1
             )
         )
     for key, value in settings.items():
@@ -73,6 +72,12 @@ async def _upgrade_from_v1(conn, rates: list[tuple[str, str]], settings: dict[st
             [("25", "0.15"), ("21.5", "0.2")],
             {"default_filament_cost": "25.0", "energy_cost_per_kwh": "0.15"},
             {"default_filament_cost": "21.5", "energy_cost_per_kwh": "0.2"},
+        ),
+        # Free electricity is a price like any other.
+        (
+            [("25", "0.15"), ("11", "0")],
+            {"default_filament_cost": "25.0", "energy_cost_per_kwh": "0.18"},
+            {"default_filament_cost": "11.0", "energy_cost_per_kwh": "0.0"},
         ),
         # Never edited in the module: the settings stand, changed or not.
         ([("25", "0.15")], {"default_filament_cost": "19.0"}, {"default_filament_cost": "19.0"}),

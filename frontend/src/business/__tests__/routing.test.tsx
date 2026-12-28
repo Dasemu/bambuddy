@@ -12,6 +12,7 @@ for (const [file, name] of [
   ['ProductsTab', 'ProductsTab'],
   ['PrintsTab', 'PrintsTab'],
   ['SalesTab', 'SalesTab'],
+  ['ExpensesTab', 'ExpensesTab'],
   ['StockTab', 'StockTab'],
   ['QuoteTab', 'QuoteTab'],
   ['RatesTab', 'RatesTab'],

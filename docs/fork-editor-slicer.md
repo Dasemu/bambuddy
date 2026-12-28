@@ -40,6 +40,12 @@ Saving always makes a new 3MF in the library; the original is not touched.
 Project settings, parts, settings per object and painted colours, supports and
 seams of a Bambu Studio 3MF are kept.
 
+On a plate with several colours, "Use for purging" marks a model as Bambu
+Studio's "Flush into this object": colour changes are purged into it, and its
+colours come out mixed. It needs the prime tower. The option of the same name
+in the Slice dialog applies to every model on the plate and spoils their
+colours.
+
 Limits:
 
 - Only the plate being edited is saved, not the project's other plates.

@@ -5,10 +5,10 @@ module never constrains or alters upstream tables. Money and quantities use
 the ``Money`` column type (exact Decimal, 4 decimal places).
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.business.money import Money
@@ -34,6 +34,9 @@ class BizRateSet(Base):
 
     The filament and electricity prices are copies of upstream's settings
     (see services/rates.py), kept here so past records can show them.
+
+    ``printer_power_kw``, ``machine_eur_per_hour`` and ``labour_eur_per_hour``
+    are retired: no cost uses them. Older rows keep what was in force then.
     """
 
     __tablename__ = "biz_rate_set"
@@ -42,9 +45,9 @@ class BizRateSet(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     filament_eur_per_kg: Mapped[Decimal] = mapped_column(Money)
     energy_eur_per_kwh: Mapped[Decimal] = mapped_column(Money)
-    printer_power_kw: Mapped[Decimal] = mapped_column(Money)
-    machine_eur_per_hour: Mapped[Decimal] = mapped_column(Money)
-    labour_eur_per_hour: Mapped[Decimal] = mapped_column(Money)
+    printer_power_kw: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
+    machine_eur_per_hour: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
+    labour_eur_per_hour: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
     price_multiplier: Mapped[Decimal] = mapped_column(Money)
     rounding_rule: Mapped[str] = mapped_column(String(20))
     cost_window: Mapped[int] = mapped_column(Integer, default=5)
@@ -145,7 +148,7 @@ class BizProduct(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     photo_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     reference_grams: Mapped[Decimal | None] = mapped_column(Money, nullable=True)  # per piece
-    labour_minutes: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))  # per piece
+    labour_minutes: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))  # retired, unused
     multiplier: Mapped[Decimal | None] = mapped_column(Money, nullable=True)  # None: rate default
     rounding_rule: Mapped[str | None] = mapped_column(String(20), nullable=True)  # None: rate default
     manual_price: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
@@ -229,6 +232,23 @@ class BizSale(Base):
 
     product: Mapped[BizProduct] = relationship(lazy="selectin")
     channel: Mapped[BizChannel] = relationship(lazy="selectin")
+
+
+class BizExpense(Base):
+    """Something bought for the business: spare parts, tools, a printer...
+
+    A general expense of its month, like failed prints: it lowers the net
+    profit and is never part of a piece's cost.
+    """
+
+    __tablename__ = "biz_expense"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    amount: Mapped[Decimal] = mapped_column(Money)
+    spent_on: Mapped[date] = mapped_column(Date, index=True)  # local day, no time zone
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class BizStockMovement(Base):

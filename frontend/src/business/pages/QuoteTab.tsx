@@ -18,7 +18,6 @@ const EMPTY = {
   minutes: '',
   piecesPerPlate: '1',
   quantity: '1',
-  labour: '0',
   extras: '0',
   multiplier: '',
   rounding: '' as RoundingRule | '',
@@ -62,7 +61,6 @@ export function QuoteTab() {
       minutes: decimalToInput(i.print_minutes_per_plate),
       piecesPerPlate: String(i.pieces_per_plate),
       quantity: String(i.quantity),
-      labour: decimalToInput(i.labour_minutes_per_piece),
       extras: decimalToInput(i.extras_per_piece),
       multiplier: decimalToInput(i.multiplier),
       rounding: i.rounding_rule ?? '',
@@ -74,7 +72,6 @@ export function QuoteTab() {
   const grams = parseDecimalInput(form.grams);
   const kgPrice = parseDecimalInput(form.kgPrice);
   const minutes = parseDecimalInput(form.minutes);
-  const labour = parseDecimalInput(form.labour);
   const extras = parseDecimalInput(form.extras);
   const multiplier = parseDecimalInput(form.multiplier);
   const isInt = (v: string) => /^\d+$/.test(v) && Number(v) >= 1;
@@ -83,7 +80,6 @@ export function QuoteTab() {
     Number(grams) > 0 &&
     kgPrice !== undefined &&
     typeof minutes === 'string' &&
-    typeof labour === 'string' &&
     typeof extras === 'string' &&
     multiplier !== undefined &&
     (multiplier === null || Number(multiplier) > 0) &&
@@ -98,7 +94,6 @@ export function QuoteTab() {
       print_minutes_per_plate: minutes,
       pieces_per_plate: Number(form.piecesPerPlate),
       quantity: Number(form.quantity),
-      labour_minutes_per_piece: labour,
       extras_per_piece: extras,
       multiplier,
       rounding_rule: form.rounding || null,
@@ -137,9 +132,6 @@ export function QuoteTab() {
           <Field label={t('quote.kgPrice')} help={r ? t('quote.kgPriceHelp', { value: decimalToInput(r.filament_eur_per_kg) }) : undefined}>
             <DecimalInput value={form.kgPrice} onChange={(v) => setForm({ ...form, kgPrice: v, spoolId: null })} />
           </Field>
-          <Field label={t('quote.labour')}>
-            <DecimalInput value={form.labour} onChange={set('labour')} />
-          </Field>
           <Field label={t('quote.extras')}>
             <DecimalInput value={form.extras} onChange={set('extras')} />
           </Field>
@@ -168,7 +160,7 @@ export function QuoteTab() {
           <Row label={t('quote.plates')} value={String(result.plates)} />
           <Row label={t('prints.filament')} value={formatEur(result.plate_filament, true)} />
           <Row label={t('prints.energy')} value={formatEur(result.plate_energy, true)} />
-          <Row label={t('prints.machine')} value={formatEur(result.plate_machine, true)} />
+          {Number(result.plate_machine) > 0 && <Row label={t('prints.machine')} value={formatEur(result.plate_machine, true)} />}
           <Row label={t('quote.plateCost')} value={formatEur(result.plate_total, true)} strong />
           <div className="my-2 border-t border-bambu-dark-tertiary" />
           <Row label={t('quote.unitCost')} value={formatEur(result.unit_cost, true)} />

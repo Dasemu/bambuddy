@@ -75,20 +75,38 @@ class TestDashboardApi:
         assert body["timezone"] == "Europe/Madrid"
         nov, dec = body["months"]
         assert nov["month"] == "2026-11" and nov["prints"] == 0 and nov["revenue"] == "0.00"
-        # Each print: 85 g, 2 h, total 2.348. One completed, one failed.
+        # Each print: 85 g, 2 h, total 1.748. One completed, one failed.
         assert (dec["prints"], dec["failed_prints"], dec["failure_rate"]) == (2, 1, "50.0")
         assert dec["filament_grams"] == "170.0000" and dec["failed_grams"] == "85.0000"
-        assert (dec["production_cost"], dec["failure_expense"]) == ("2.35", "2.35")
+        assert (dec["production_cost"], dec["failure_expense"]) == ("1.75", "1.75")
         assert (dec["pieces_good"], dec["units_sold"]) == (4, 3)
-        # Sale: 3 x 7.90 = 23.70; cost 3 x 3.087 = 9.261; gross 14.439 -> 14.44
-        assert (dec["revenue"], dec["fees"], dec["cost_of_sales"]) == ("23.70", "0.00", "9.26")
-        assert dec["gross_profit"] == "14.44"
-        # net: 14.44 - 2.348 = 12.092 -> 12.09
-        assert dec["net_profit"] == "12.09"
-        assert body["totals"]["revenue"] == "23.70" and body["totals"]["prints"] == 2
+        # Sale: 3 x 1.90 = 5.70; cost 3 x 0.437 = 1.311; gross 4.389 -> 4.39
+        assert (dec["revenue"], dec["fees"], dec["cost_of_sales"]) == ("5.70", "0.00", "1.31")
+        assert dec["gross_profit"] == "4.39"
+        # net: 4.39 - 1.748 = 2.642 -> 2.64
+        assert dec["net_profit"] == "2.64"
+        assert body["totals"]["revenue"] == "5.70" and body["totals"]["prints"] == 2
         top = body["top_products"]
         assert [(p["product_id"], p["units_sold"], p["revenue"], p["profit"], p["pieces_good"]) for p in top] == [
-            (product["id"], 3, "23.70", "14.44", 4)
+            (product["id"], 3, "5.70", "4.39", 4)
+        ]
+
+    async def test_purchases_lower_the_net_profit_of_their_month(self, async_client: AsyncClient):
+        product = await self._seed(async_client)
+        before = (await async_client.get(f"{API}/products/{product['id']}")).json()["cost"]
+        # The first and last day of the month count in it; the day after does not.
+        for day, amount in [("2026-12-01", "1"), ("2026-12-31", "0.50"), ("2027-01-01", "100")]:
+            body = {"name": "Boquilla", "amount": amount, "spent_on": day}
+            assert (await async_client.post(f"{API}/expenses", json=body)).status_code == 201
+        body = (await async_client.get(f"{API}/dashboard?first=2026-12&last=2026-12")).json()
+        assert body["totals"]["purchases"] == "1.50"
+        assert body["totals"]["gross_profit"] == "4.39"
+        assert body["totals"]["net_profit"] == "1.14"  # 4.39 - 1.748 - 1.50
+        assert (await async_client.get(f"{API}/products/{product['id']}")).json()["cost"] == before
+        raw = (await async_client.get(f"{API}/export/expenses.csv?first=2026-12&last=2026-12")).content
+        assert raw.decode("utf-8-sig").splitlines()[1:] == [
+            "1;2026-12-01;Boquilla;1,00;",
+            "2;2026-12-31;Boquilla;0,50;",
         ]
 
     async def test_period_validation(self, async_client: AsyncClient):
@@ -111,11 +129,11 @@ class TestDashboardApi:
         row = lines[1].split(";")
         assert row[1] == "2026-12-01 00:30"  # local time
         assert row[2] == "Dragón" and row[4] == "Venta física"
-        assert row[8] == "23,70"  # revenue, decimal comma
+        assert row[8] == "5,70"  # revenue, decimal comma
 
     async def test_csv_standard_style_and_datasets(self, async_client: AsyncClient):
         await self._seed(async_client)
-        for dataset in ["monthly", "prints", "sales", "products", "stock"]:
+        for dataset in ["monthly", "prints", "sales", "expenses", "products", "stock"]:
             resp = await async_client.get(f"{API}/export/{dataset}.csv?first=2026-10&last=2026-12&style=standard")
             assert resp.status_code == 200, dataset
             assert not resp.content.startswith(b"\xef\xbb\xbf")
