@@ -281,9 +281,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.lock
 
-      # fork: only upstream has the release tags; the fork's own are fork-*.
+      # fork: only upstream has the release tags; the fork's own are fork-*. Drop those
+      # newer than the release the fork is based on: this code can't upgrade from them.
       - name: Fetch upstream's release tags
-        run: git fetch --quiet --no-recurse-submodules https://github.com/maziggy/bambuddy.git 'refs/tags/v*:refs/tags/v*'
+        run: |
+          git fetch --quiet --no-recurse-submodules https://github.com/maziggy/bambuddy.git 'refs/tags/v*:refs/tags/v*'
+          base=$(sed -n 's/^APP_VERSION = "\(.*\)"$/v\1/p' backend/app/core/config.py)
+          git tag --list 'v*' --sort=-v:refname | sed "/^$base\$/,\$d" | xargs -r git tag --delete
 
       - name: Upgrade from older releases and compare with a fresh install
         timeout-minutes: 10
