@@ -176,7 +176,7 @@ function Start-Bambuddy {
 }
 
 function Backup-Database {
-    $target = Join-Path $BackupDir ('pre-update-' + (Get-Date).ToString('yyyyMMdd-HHmmss'))
+    $target = Join-Path $BackupDir ('pre-update-' + (Get-Date).ToString('yyyyMMdd-HHmmss-fff'))
     New-Item -ItemType Directory -Path $target | Out-Null
     $copied = 0
     foreach ($name in $DatabaseFiles) {

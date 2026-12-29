@@ -122,7 +122,12 @@ jobs:
           # PyJWT fix exists or will exist. Bambuddy is safe: backend/app/core/auth.py:184 uses
           # secrets.token_urlsafe(64) (~86 chars of entropy) for auto-generated secrets and
           # rejects file-loaded secrets shorter than 32 chars at :177. Keep ignored permanently.
+          #
+          # fork: CVE-2026-137940: a crash in Pillow's ImageMath (integer division of INT32_MIN
+          # by -1). No fixed release yet, and nothing here or in the dependencies uses ImageMath.
+          # Remove once Pillow releases a fix.
           pip-audit --desc on \
+            --ignore-vuln CVE-2026-137940 \
             --ignore-vuln CVE-2026-4539 \
             --ignore-vuln CVE-2025-45768
 
@@ -275,6 +280,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.lock
+
+      # fork: only upstream has the release tags; the fork's own are fork-*.
+      - name: Fetch upstream's release tags
+        run: git fetch --quiet --no-recurse-submodules https://github.com/maziggy/bambuddy.git 'refs/tags/v*:refs/tags/v*'
 
       - name: Upgrade from older releases and compare with a fresh install
         timeout-minutes: 10
