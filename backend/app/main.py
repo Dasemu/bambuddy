@@ -110,6 +110,7 @@ from backend.app.core.database import async_session, engine, init_db
 from backend.app.core.static_assets import AssetStaticFiles
 from backend.app.core.tasks import spawn_background_task
 from backend.app.core.websocket import ws_manager
+from backend.app.file_links import install_file_links  # fork: file links
 from backend.app.local_slicer import local_slicer_startup  # fork: local slicer
 from backend.app.mcp_server import install_mcp_endpoint
 from backend.app.services import (
@@ -14488,6 +14489,7 @@ install_mcp_endpoint(app)
 
 # Fork: business module routes and the upstream-updater guard (see docs/fork.md).
 install_business_module(app)
+install_file_links(app)  # fork: file links
 
 
 # Serve static files (React build)

@@ -26,6 +26,8 @@ on the server. It is licensed under AGPL-3.0, like upstream.
 | `backend/tests/business/` | Tests of the module |
 | `backend/app/local_slicer/` | Slicing with the slicer installed on the server (see [fork-editor-slicer.md](fork-editor-slicer.md)) |
 | `backend/tests/local_slicer/` | Its tests |
+| `backend/app/file_links/` | Links that download and upload files, for assistants connected over MCP (see [fork-file-links.md](fork-file-links.md)) |
+| `backend/tests/file_links/` | Its tests |
 | `frontend/src/business/` | Business module frontend: screens, API client, its own `business` i18n namespace (Spanish, English fallback), tests |
 | `frontend/src/editor/` | 3D editor: model reading, cutting and writing, 3D view, its own `editor` i18n namespace, tests (see [fork-editor-slicer.md](fork-editor-slicer.md)) |
 | `deploy/fork/` | Native install, deploy, backup and restore scripts, systemd units |
@@ -44,6 +46,7 @@ not listed here stops the weekly sync for a human to look at.
 - `backend/app/mcp_server/endpoint.py`
 - `backend/app/mcp_server/tools.py`
 - `backend/tests/unit/test_mcp_tools.py`
+- `backend/tests/conftest.py`
 - `.env.example`
 - `frontend/src/App.tsx`
 - `frontend/src/components/Layout.tsx`
@@ -58,11 +61,12 @@ not listed here stops the weekly sync for a human to look at.
 
 | File | Change |
 | --- | --- |
-| `backend/app/main.py` | One import of `backend.app.business`, `await business_startup()` after `init_db()`, `install_business_module(app)` before the SPA catch-all; one import and `await local_slicer_startup()` for the slicer. Each line is marked `fork:` |
+| `backend/app/main.py` | One import of `backend.app.business`, `await business_startup()` after `init_db()`, `install_business_module(app)` before the SPA catch-all; one import and `await local_slicer_startup()` for the slicer; one import and `install_file_links(app)` for the file links. Each line is marked `fork:` |
 | `backend/app/services/slicer_api.py` | One import and one branch that answers the slicer on this server in-process, marked `fork:` |
 | `backend/app/mcp_server/endpoint.py` | A key's business permissions are added to its own, and two sentences of the instructions, marked `fork:` |
 | `backend/app/mcp_server/tools.py` | The business permissions count as permissions an API key can hold, marked `fork:` |
 | `backend/tests/unit/test_mcp_tools.py` | The same in the test that checks every tool's permissions, marked `fork:` |
+| `backend/tests/conftest.py` | One import, so the test database has the business tables whatever ran before, marked `fork:` |
 | `.env.example` | Fork section appended at the end |
 | `frontend/src/App.tsx` | Two lazy page imports and the `business/*` and `editor/:fileId?` routes, each marked `fork:` |
 | `frontend/src/components/Layout.tsx` | Two imports, and `...editorNavItems` and `...businessNavItems` after the Stats entry, each marked `fork:` |
