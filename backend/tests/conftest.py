@@ -551,6 +551,7 @@ async def test_engine():
 
     # Every model, as the app's schema has them: a hand-kept list here fell
     # behind and left four tables out of the SQLite test database.
+    from backend.app.business import models as _business_models  # noqa: F401  # fork: the MCP gate reads its table
     from backend.app.core.database import load_all_models
 
     load_all_models()

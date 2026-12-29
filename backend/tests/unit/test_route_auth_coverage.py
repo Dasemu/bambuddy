@@ -91,6 +91,9 @@ _PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/v1/archives/{archive_id}/dl/{token}/{filename}"),
         ("GET", "/api/v1/archives/{archive_id}/source-dl/{token}/{filename}"),
         ("GET", "/api/v1/library/files/{file_id}/dl/{token}/{filename}"),
+        # fork: upload link. The handler takes a random, single-use token (10 minutes) that only a
+        # caller with LIBRARY_UPLOAD can mint, and checks that permission again before reading the file.
+        ("PUT", "/api/v1/file-links/dl/{token}/{filename}"),
         # Printer download target — validates a short-lived, single-use token
         # bound to the printer ID before streaming its prepared bundle.
         ("GET", "/api/v1/printers/{printer_id}/files/dl/{token}/{filename}"),
