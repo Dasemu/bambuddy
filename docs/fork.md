@@ -47,6 +47,7 @@ not listed here stops the weekly sync for a human to look at.
 - `backend/app/mcp_server/tools.py`
 - `backend/tests/unit/test_mcp_tools.py`
 - `backend/tests/conftest.py`
+- `backend/tests/unit/test_route_auth_coverage.py`
 - `.env.example`
 - `frontend/src/App.tsx`
 - `frontend/src/components/Layout.tsx`
@@ -67,6 +68,7 @@ not listed here stops the weekly sync for a human to look at.
 | `backend/app/mcp_server/tools.py` | The business permissions count as permissions an API key can hold, marked `fork:` |
 | `backend/tests/unit/test_mcp_tools.py` | The same in the test that checks every tool's permissions, marked `fork:` |
 | `backend/tests/conftest.py` | One import, so the test database has the business tables whatever ran before, marked `fork:` |
+| `backend/tests/unit/test_route_auth_coverage.py` | The upload link's route in the list of routes whose token is the credential, marked `fork:` |
 | `.env.example` | Fork section appended at the end |
 | `frontend/src/App.tsx` | Two lazy page imports and the `business/*` and `editor/:fileId?` routes, each marked `fork:` |
 | `frontend/src/components/Layout.tsx` | Two imports, and `...editorNavItems` and `...businessNavItems` after the Stats entry, each marked `fork:` |
