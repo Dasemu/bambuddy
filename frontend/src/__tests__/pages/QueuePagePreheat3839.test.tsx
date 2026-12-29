@@ -137,8 +137,9 @@ describe('QueuePage — a job heating its printer (#3839)', () => {
 
       // Ten minutes on, the soak has ten minutes less: the finish stays put.
       const eta = within(mine).getByTestId('queue-item-eta').textContent ?? '';
-      const finish = start + 6 * 3600_000;
-      const expected = [-1, 0, 1].map((m) => `ETA ${formatETA(m, 'system', i18n.t, finish)}`);
+      // Told from the new now: near midnight the finish is "Tomorrow".
+      const now = start + 10 * 60_000;
+      const expected = [-1, 0, 1].map((m) => `ETA ${formatETA(6 * 60 - 10 + m, 'system', i18n.t, now)}`);
       expect(expected).toContain(eta);
     } finally {
       vi.useRealTimers();

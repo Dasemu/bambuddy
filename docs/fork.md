@@ -64,6 +64,9 @@ not listed here stops the weekly sync for a human to look at.
 | `backend/app/mcp_server/tools.py` | The business permissions count as permissions an API key can hold, marked `fork:` |
 | `backend/tests/unit/test_mcp_tools.py` | The same in the test that checks every tool's permissions, marked `fork:` |
 | `.env.example` | Fork section appended at the end |
+| `.github/workflows/ci.yml` | Fetches upstream's release tags for the PostgreSQL check, and one ignored advisory without a fix, marked `fork:` |
+| `frontend/package.json`, `frontend/package-lock.json` | Security updates of `papaparse` and `es-toolkit`; take upstream's version when it has them |
+| `backend/tests/unit/test_filament_setting_overrides_3878.py`, `frontend/src/__tests__/pages/QueuePagePreheat3839.test.tsx` | They failed depending on the time; take upstream's version when it fixes them |
 | `frontend/src/App.tsx` | Two lazy page imports and the `business/*` and `editor/:fileId?` routes, each marked `fork:` |
 | `frontend/src/components/Layout.tsx` | Two imports, and `...editorNavItems` and `...businessNavItems` after the Stats entry, each marked `fork:` |
 | `frontend/src/components/ModelViewerModal.tsx` | Optional `extraActions` prop shown before the slicer button, marked `fork:` |

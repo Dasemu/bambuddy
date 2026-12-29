@@ -52,10 +52,21 @@ class TestUpstreamUpdaterGuard:
         assert body["update_available"] is False
         assert body["latest_version"] is None
 
-    async def test_apply_passes_through_when_flag_off(self, async_client: AsyncClient, monkeypatch):
-        monkeypatch.setenv("FORK_BLOCK_UPSTREAM_UPDATER", "false")
-        resp = await async_client.post("/api/v1/updates/apply")
-        assert resp.status_code != 409 or "fork" not in resp.text
+    async def test_apply_passes_through_when_flag_off(self, monkeypatch):
+        """Against a stand-in app: the real route would update this checkout and restart."""
+        from fastapi import FastAPI
+        from httpx import ASGITransport
+
+        from backend.app.business.updater_guard import UpstreamUpdaterGuard
+
+        app = FastAPI()
+        app.add_middleware(UpstreamUpdaterGuard)
+        app.post("/api/v1/updates/apply")(lambda: "upstream")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            monkeypatch.setenv("FORK_BLOCK_UPSTREAM_UPDATER", "false")
+            assert (await client.post("/api/v1/updates/apply")).json() == "upstream"
+            monkeypatch.setenv("FORK_BLOCK_UPSTREAM_UPDATER", "true")
+            assert (await client.post("/api/v1/updates/apply")).status_code == 409
 
     async def test_other_update_routes_untouched(self, async_client: AsyncClient, monkeypatch):
         monkeypatch.setenv("FORK_BLOCK_UPSTREAM_UPDATER", "true")

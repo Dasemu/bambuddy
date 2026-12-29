@@ -252,7 +252,9 @@ def _read_presets(files: dict[str, Path]) -> dict[str, dict]:
     presets: dict[str, dict] = {}
     for path in files.values():
         data = _read_json(path)
-        name = data.get("name") if data else None
+        if not data:
+            continue
+        name = data.get("name")
         if isinstance(name, str) and name:
             presets.setdefault(name, data)
     return presets
